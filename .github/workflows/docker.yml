@@ -1,0 +1,39 @@
+name: Docker
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and start OWT
+        run: |
+          docker compose config --quiet
+          docker compose up --build --detach --wait --wait-timeout 120
+      - name: Check HTTP and data persistence
+        run: |
+          base=http://127.0.0.1:5278
+          curl -fsS "$base/" -o /dev/null
+          curl -fsS "$base/api/music" -o /dev/null
+          curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
+            -d '{"rev":0,"type":"rate","value":123}' "$base/api/ledger"
+          docker compose up --force-recreate --detach --wait --wait-timeout 120
+          curl -fsS "$base/api/ledger" | jq -e '.rate == 123 and .rev == 1'
+      - name: Test Linux audio, video and speech
+        run: |
+          docker compose run --rm --no-deps -T \
+            -v "$PWD/music.test.cjs:/app/music.test.cjs:ro" \
+            -e OWT_TEST_SING=1 -e OWT_TEST_MP4=/tmp/sample.mp4 owt sh -ec '
+              ffmpeg -loglevel error -f lavfi -i color=s=320x180 -f lavfi -i anullsrc -t 4 -c:v libx264 -c:a aac /tmp/sample.mp4
+              node --test music.test.cjs'
+      - if: failure()
+        run: docker compose logs --tail=100
+      - if: always()
+        run: docker compose down --volumes

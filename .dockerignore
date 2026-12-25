@@ -1,0 +1,8 @@
+**
+!package.json
+!package-lock.json
+!/*.cjs
+!/*.js
+!/*.css
+!/index.html
+*.test.cjs

@@ -1,0 +1,77 @@
+nav small{margin:16px 14px 7px}
+nav button{padding-block:10px}
+#market,#marketStatus{overflow-wrap:anywhere}
+#marketStatus button{display:inline-flex;margin-left:8px}
+#market a{color:#24456f;text-decoration:none}
+#market a:hover{color:var(--blue);text-decoration:underline}
+#market summary{cursor:pointer;font-size:13px;color:#526482;padding:9px 0}
+#market details[open]>summary{color:var(--blue)}
+#market .sources{margin-top:18px;padding-block:9px}
+.sourceRow,.story{border-top:1px solid var(--line);padding:12px 0}
+.sourceRow{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:10px;font-size:13px}
+.story small{margin:2px 0}
+.rank{display:grid;grid-template-columns:1.5fr 1fr .5fr .4fr;align-items:center;text-align:right;width:100%;border:0;border-bottom:1px solid #edf0f5;font-size:13px;padding:13px 6px;gap:8px;border-radius:0;white-space:normal}
+.rank.head{background:#f7f9fc;color:var(--muted);font-size:12px}
+.rank span:first-child{text-align:left;display:flex;align-items:center;gap:7px}
+.rank:not(.head) span:nth-child(2){display:flex;align-items:center;gap:3px}
+.rank i:not(.dot){height:7px;border-radius:8px}
+.rank b{margin-left:auto;min-width:20px}
+.caption{margin-top:18px;line-height:1.8}
+.bid{display:grid;grid-template-columns:64px minmax(0,1fr);gap:17px;padding:20px 0;border-top:1px solid var(--line)}
+.bid h3{font-size:15px;margin:0 0 6px}
+.bid .chips{margin-top:10px;gap:6px}
+.bid .actions{gap:18px;margin-top:4px}
+.bid details small{margin:4px 0}
+.score{text-align:center;background:#edf3ff;border-radius:12px;align-self:start;padding:8px 1px;color:var(--blue)}
+.score strong{font-size:22px;line-height:1.2}
+.score.off{background:#f5f7fa;color:#788398}
+.peerGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.peerGrid p{margin:6px 0}
+.idea{border-radius:9px;background:#f2f6ff;padding:13px 16px;margin:12px 0 18px;color:#24456f}
+.idea small{color:#3962c4;margin-bottom:4px}
+.briefTools{margin-bottom:15px}
+.report{border-top:4px solid var(--blue);padding:28px clamp(14px,4vw,65px);line-height:1.8}
+.report h2{font-size:21px;margin:12px 0 4px}
+.report p{margin-bottom:9px}
+.bid .actions{flex-wrap:wrap}
+#as-box,.as-stack{display:grid;gap:16px;min-width:0}
+#as-box select,#as-box input,#as-box textarea{width:100%;font:inherit}
+#as-box textarea{resize:vertical;line-height:1.65}
+#as-box label{font-size:13px}
+.as-source{margin:12px 0 3px;overflow-wrap:anywhere}
+.as-source a{color:#24456f;font-weight:600;text-decoration:none}
+.as-source small{margin-top:4px}
+.as-detail{font-size:13px;color:#526482;margin:10px 0}
+.as-detail summary{cursor:pointer;color:#335abb}
+.as-detail p,.as-detail small,.as-detail button{margin:8px 0;overflow-wrap:anywhere}
+.as-warning{background:#fff6e7;padding:8px 12px;border-radius:8px;color:#865718;font-size:13px}
+.as-fields,.as-columns,.as-numbers{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:16px;align-items:start}
+.as-fields{grid-template-columns:1fr 2fr auto;align-items:end;margin-top:14px;gap:12px}
+.as-fields button{padding-block:7px}
+.as-note{margin-top:9px}
+.as-note button{display:inline-flex;font-size:12px}
+.as-tabs,.as-footer,#as-profit{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.as-tabs button{flex:1;font-size:13px;padding:7px}
+.as-tabs .selected{background:#eef3ff;color:var(--blue);border-color:#b4c3ef}
+.as-footer{justify-content:flex-end;margin-top:15px}
+.as-quote>label,.as-tabs{margin-bottom:12px}
+#as-profit{justify-content:space-between;margin:14px 0;background:#f4f8fc;border-radius:10px;padding:12px 15px}
+#as-profit strong{font-size:22px}
+.quote-doc{overflow-wrap:anywhere;white-space:pre-wrap}
+.quote-doc h2,.quote-doc h3{margin:16px 0 4px}
+@media(max-width:820px){.as-columns,.as-fields{grid-template-columns:minmax(0,1fr)}.as-fields{gap:9px}.as-quote{grid-row:auto}#as-box .ct{flex-wrap:wrap}}
+.report h3{font-size:16px;margin:22px 0 10px}
+@media(max-width:1020px){nav{flex-wrap:wrap}nav button{margin-block:0}}
+@media(max-width:700px){
+ nav{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px 0}nav button{width:100%;font-size:11px;letter-spacing:-.4px;padding:9px 0}nav svg{display:none}
+ .peerGrid{grid-template-columns:1fr}
+ .rank{grid-template-columns:1.8fr .9fr .65fr .45fr;gap:3px;font-size:12px;padding:11px 0}
+ .rank.head{font-size:11px}
+ .bid{grid-template-columns:44px minmax(0,1fr);gap:10px}
+ .score strong{font-size:18px}
+ .bid h3{font-size:14px}
+ .bid .actions{gap:11px}
+ .sourceRow{grid-template-columns:1fr 1fr}
+ .sourceRow small{grid-column:1/-1}
+ .briefTools>*{width:auto;flex:auto;padding:8px;font-size:12px}
+}

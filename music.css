@@ -1,0 +1,88 @@
+[data-view=music] main{max-width:1110px;padding-inline:clamp(18px,5vw,70px)}
+#labelDesk h1{font-size:28px;letter-spacing:-1px}
+.labelStats,.charts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:22px 0 32px}
+.labelStats{padding:24px 0;border-block:1px solid var(--line)}
+.labelStats>div{padding:0 20px;border-left:1px solid var(--line)}
+.labelStats>div:first-child{padding-left:0;border:none}.labelStats b{display:block;font-size:28px;line-height:1.4;margin-top:6px;overflow-wrap:anywhere}
+#labelNav,.musicLine,.trackHead,.recordRow,.trendLine{display:flex;align-items:center;gap:16px}
+#labelNav{gap:30px;border-bottom:1px solid var(--line);margin-bottom:24px}
+#labelNav button{border:0;background:none;border-radius:0;color:var(--muted);padding:12px 0;border-bottom:2px solid transparent}
+#labelNav button.active,#labelNav button:hover{color:var(--ink);border-color:var(--ink)}
+#labelDesk select{padding:7px 12px;font-size:13px}#labelDesk a,#labelPanel a{color:var(--accent);text-decoration:none}#labelDesk a:hover,#labelPanel a:hover{text-decoration:underline}
+.sleeve{width:74px;height:74px;border-radius:11px;flex:none}
+.recordRow{width:100%;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;padding:15px 8px;justify-content:start;white-space:normal}
+.recordRow:hover{background:var(--soft)}.recordRow b{font-size:17px;overflow-wrap:anywhere}.recordRow small{margin-top:4px}.recordRow .tag{margin-left:auto}.recordRow>svg{color:var(--muted)}
+#labelDesk .charts{grid-template-columns:1fr 1fr}.charts a{font-size:16px;font-weight:600}.charts ol{padding-left:22px;line-height:2;margin:10px 0 0}.charts li{overflow-wrap:anywhere}.charts li::marker{color:var(--muted)}
+.trendLine{font-size:13px;margin-block:9px}.trendLine progress{flex:1;min-width:0;height:8px;accent-color:var(--accent)}.trendLine b{min-width:26px;text-align:right}
+#labelContent>h2,#labelContent .scroll{margin-top:24px}#labelPanel{display:grid;gap:14px}#labelPanel>*{min-width:0}
+#labelPanel .ct,#labelPanel .foot{margin:0}#labelPanel>.ct{flex-wrap:nowrap}
+.trackHead div{min-width:0}.trackHead h2{font-size:22px;overflow-wrap:anywhere;margin-bottom:7px}.trackHead small{margin-top:7px}.trackHead .sleeve{width:98px;height:98px}
+#labelPanel details,#labelDesk details{border-top:1px solid var(--line);padding-top:12px}#labelDesk details{margin-top:22px}
+#labelPanel details p,#labelDesk details p,#labelPanel pre{font-size:13px;line-height:1.7;color:var(--muted);margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#labelPanel pre{background:var(--soft);padding:14px;border-radius:12px;max-height:190px;overflow:auto;font-family:inherit}
+.musicLine{flex-wrap:wrap;gap:8px 15px;padding:5px 0}.musicLine small{margin-right:auto}.musicLine button{min-height:36px}
+#labelPanel label{gap:7px}.musWords{display:flex;flex-wrap:wrap;gap:5px;margin:10px 0}.musWords b{width:100%}.musWords button{padding:6px 10px;font-size:12px}
+#musicError:empty{display:none}#labelPanel audio{width:100%;max-width:100%;margin-top:7px}.takeInput input{width:100%}.releaseCard{margin-bottom:16px}.releaseCard h2{overflow-wrap:anywhere}
+@media(max-width:670px){#labelNav{gap:0;justify-content:space-between}.labelStats,.charts{gap:18px 8px}.labelStats{grid-template-columns:1fr 1fr}.labelStats>div{padding-left:12px}.labelStats>div:nth-child(odd){border:none;padding:0}.labelStats b{font-size:23px}#labelDesk .charts{grid-template-columns:1fr}.sleeve{width:58px;height:58px}.recordRow{gap:10px;padding-inline:0}.recordRow b{font-size:15px}.recordRow>svg{display:none}.trackHead .sleeve{width:72px;height:72px}.musicLine button{min-height:42px}#labelPanel input,#labelPanel textarea{font-size:16px}.trackHead h2{font-size:18px}}
+
+@media(max-width:510px){
+ #labelPanel .draftActions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+ .draftActions a{display:flex;justify-content:center;align-items:center;min-height:42px}
+ .recordRow .tag{white-space:nowrap;flex:none}
+}
+#labelPanel .trackHead small{line-height:1.5}
+#labelContent .scroll .link{padding-inline:0;text-align:left}
+#labelContent table td:first-child,#labelContent table th:first-child{text-align:left}
+#dropWav{border:1px dashed var(--line);padding:20px 14px;border-radius:14px;text-align:center;cursor:pointer;overflow-wrap:anywhere;background:var(--soft)}
+#dropWav input{position:absolute;width:1px;height:1px;opacity:0}
+#dropWav.over,#dropWav:hover,#dropWav:focus-within{border-color:var(--accent);color:var(--accent)}
+#labelPanel .take{border-top:1px solid var(--line);padding-top:10px}
+#labelPanel .take .musicLine{justify-content:space-between}
+#labelPanel .red{overflow-wrap:anywhere}
+#labelPanel .red:empty{display:none}
+#labelPanel .draftActions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+.exportTop{margin:18px 0 14px;gap:12px}
+.exportTop select{max-width:50%;text-overflow:ellipsis}
+#exportDrop{position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;min-height:142px;background:var(--soft);border:1px dashed var(--line);border-radius:16px;cursor:pointer;text-align:center;padding:14px}
+#exportDrop svg{transform:rotate(180deg);color:var(--accent)}
+#exportDrop:hover,#exportDrop.over,#exportDrop:focus-within{border-color:var(--accent)}
+#exportDrop input{position:absolute;opacity:0;width:1px;height:1px}
+#exportState{display:grid;gap:6px;overflow-wrap:anywhere;font-size:13px}
+#exportState:not(:empty){margin:12px 0}
+#exportState progress{width:100%;accent-color:var(--accent)}
+#exportRows{border-top:1px solid var(--line)}
+.exportRow{display:grid;grid-template-columns:minmax(160px,1fr) minmax(230px,1fr) auto;align-items:center;gap:14px;border-bottom:1px solid var(--line);padding:20px 0}
+.exportRow audio{width:100%;height:40px;min-width:0}
+.expTitle{overflow-wrap:anywhere}
+.expTitle b{font-size:16px}
+.expTitle small{display:block;color:var(--muted);margin-top:6px;line-height:1.45}
+.fileLinks{display:flex;align-items:center;gap:6px}
+#labelDesk .fileLinks a{display:flex;align-items:center;justify-content:center;gap:4px;font-weight:550;font-size:12px;color:var(--ink);padding:9px 10px;border:1px solid var(--line);border-radius:9px}
+#labelDesk .fileLinks a:hover{background:var(--soft);color:var(--accent);text-decoration:none}
+.exportTakes{margin:10px 0}
+@media(max-width:1120px){.exportRow{grid-template-columns:1fr 1fr}.fileLinks{grid-column:span 2}}
+@media(max-width:680px){.exportRow{grid-template-columns:minmax(0,1fr)}.fileLinks{grid-column:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}#labelDesk .fileLinks a{padding:12px 4px}#labelNav button{font-size:13px;white-space:nowrap}#labelNav{gap:10px;overflow:auto}.exportTop h2{font-size:16px}}
+
+@media(max-width:680px){.exportTakes{display:grid;grid-template-columns:1fr 1fr;gap:8px}.exportTakes small{grid-column:1/-1}.exportTakes button{font-size:13px;padding:6px}.expTitle small{margin-top:2px}.exportRow{gap:9px;padding-block:14px}#exportDrop{min-height:110px}#exportDrop small{font-size:11px}}
+#exportState:has(span:only-child:empty){display:none}
+
+.releaseSites{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:12px 0 28px}
+.releaseSites section,.releaseLine{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.releaseSites section{border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.releaseSites a,.releaseLine a,.releaseFiles a{font-size:14px}
+.releaseLine{border-top:1px solid var(--line);padding:12px 0}
+.releaseLine small{display:block;margin-top:6px;overflow-wrap:anywhere}
+.releaseLine>div{min-width:0;max-width:100%}
+.releaseFiles{margin:8px 0 12px}
+.releaseLine .tag{margin-left:6px}
+@media(max-width:640px){.releaseSites{grid-template-columns:1fr;gap:10px}.releaseLine{gap:2px}.releaseLine .musicLine{width:100%;justify-content:flex-start}.releaseSites section{padding:14px}}
+
+
+.orderFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.orderFields input,.orderFields select,.orderFields label{min-width:0;width:100%}
+#labelPanel .clipView{margin-top:10px}
+.clipView video{display:block;width:min(100%,255px);background:#11182c;aspect-ratio:9/16;border-radius:12px;margin:12px auto}
+#labelDesk>.top h1{margin-right:auto}
+#labelDesk>.top{gap:10px;flex-wrap:wrap}
+@media(max-width:680px){#labelDesk>.top h1{width:100%}#labelDesk>.top button{flex:1}}
