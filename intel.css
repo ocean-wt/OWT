@@ -1,5 +1,15 @@
 nav small{margin:16px 14px 7px}
 nav button{padding-block:10px}
+.gigdesk{margin-bottom:18px}
+.gigdesk .ct,.gig-item,.gig-gates,.gig-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.gig-tabs{gap:18px;margin:4px 0 10px}
+#market .gig-tabs button{border-radius:0;color:var(--muted);padding:8px 0;border-bottom:2px solid transparent}
+#market .gig-tabs button[aria-pressed=true]{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+.gig-item{justify-content:space-between;border-top:1px solid var(--line);padding:13px 0}
+.gig-item>div:first-child{flex:1 1 320px;min-width:0}
+.gig-item small{display:block;line-height:1.65;margin-top:4px}
+.gig-item .actions,.gig-gates{font-size:13px}
+.gig-gates{padding:12px 0 3px;border-top:1px solid var(--line)}
 #market,#marketStatus{overflow-wrap:anywhere}
 #marketStatus button{display:inline-flex;margin-left:8px}
 #market a{color:#24456f;text-decoration:none}

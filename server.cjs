@@ -21,10 +21,13 @@ if(!fs.existsSync(marketDir)){
   if(fs.existsSync(from))fs.cpSync(from,path.join(marketDir,name),{recursive:true});
  }
 }
-const intel=require('./intelligence.cjs').create(marketDir,state);
-const workspace=require('./work.cjs').create(dir);
+const intel=require('./intelligence.cjs').create(marketDir,state,undefined,()=>workView().decisions.queue[0]);
+const workspace=require('./work.cjs').create(dir,id=>intel.view().bids.find(x=>x.id===id));
+const decisions=require('./decisions.cjs');
 const pages={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/records.js':'records.js','/intel.js':'intel.js','/intel.css':'intel.css'};
+pages['/gigs.js']='gigs.js';
 pages['/assistant.js']='assistant.js';
+pages['/decisions.js']='decisions.js';
 pages['/workspace.js']='workspace.js';
 pages['/work.css']='work.css';
 pages['/factories.js']='factories.js';
@@ -34,6 +37,7 @@ pages['/shell.css']='shell.css';
 pages['/shell.js']='shell.js';
 const music=require('./music.cjs').create(dir);
 pages['/music.css']='music.css';
+pages['/music-study.js']='music-study.js';
 pages['/music.js']='music.js';
 const channels=require('./channels.cjs');
 let generating=false;
@@ -87,6 +91,9 @@ async function monitor(){
 }
 const operations=require('./operations.cjs');
 let operationError='';
+function workView(){
+ const db=workspace.read();return {...db,operationError,decisions:decisions.overview(db,state(),music.business())};
+}
 // Local inference is optional. Never wait for it on the request path or publish a draft.
 async function reviewNext(){
  if(generating)return;
@@ -121,18 +128,23 @@ http.createServer(async(req,res)=>{
   try{return send(200,await channels.submit(JSON.parse(text)))}catch(e){return send(400,{error:e.message})}
  }
  if(req.method==='GET'&&Object.hasOwn(pages,req.url)){const bytes=fs.readFileSync(path.join(root,pages[req.url]));res.setHeader('Content-Type',(req.url==='/'?'text/html':req.url.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');return res.end(bytes)}
- if(req.url==='/api/workspace'&&req.method==='GET')return send(200,{...workspace.read(),operationError});
+ if(req.url==='/api/workspace'&&req.method==='GET')return send(200,workView());
  if(req.url==='/api/workspace'&&req.method==='POST'&&req.headers.origin==='http://'+host&&req.headers['content-type']==='application/json'){
   req.setEncoding('utf8');let body='',size=0;for await(const chunk of req){size+=Buffer.byteLength(chunk);if(size>100000)return send(413,{error:'数据超过 100 KB'});body+=chunk}
   const action=JSON.parse(body),result=workspace.apply(action);if(result.status!==200)return send(result.status,{error:result.error});
   operate();
-  return send(200,{...workspace.read(),operationError});
+  return send(200,workView());
  }
  if(req.method==='GET'&&/^\/api\/intel(?:\?day=\d{4}-\d\d-\d\d)?$/.test(req.url))return send(200,intel.view(req.url.split('=')[1]));
  if(req.url==='/api/market'&&req.method==='POST'&&req.headers.origin==='http://'+host&&req.headers['content-type']==='application/json'){
-  let text='';for await(const chunk of req){text+=chunk;if(text.length>512)return send(413,{})}
+  req.setEncoding('utf8');
+  let text='';for await(const chunk of req){text+=chunk;if(text.length>4096)return send(413,{})}
   const {type,id,value}=JSON.parse(text);
-  if(type==='refresh')void intel.refresh();
+  if(type==='gig'){
+   const error=intel.gigs.record(value);
+   if(error)return send(400,{error});
+  }else if(type==='gigs')void intel.gigs.refresh();
+  else if(type==='refresh')void intel.refresh();
   else if(type==='brief')intel.saveBrief();
   else if(type!=='mark'||!intel.mark(id,value))return send(400,{error:'操作无效'});
   return send(200,intel.view());
@@ -143,6 +155,9 @@ http.createServer(async(req,res)=>{
  let body='',size=0;req.setEncoding('utf8');for await(const chunk of req){size+=Buffer.byteLength(chunk);if(size>4000000)return send(413,{error:'数据超过 4 MB'});body+=chunk}
  const action=JSON.parse(body),s=read();if(action.rev!==s.rev)return send(409,{error:'其他窗口刚刚更新了账本。请关闭弹窗刷新后重试。'});
  const data={...s,rev:s.rev+1,records:s.records.slice()};
+ if(['upsert','delete'].includes(action.type)&&action.value){
+  const error=decisions.ledgerGuard(workspace.read(),s,action.value,action.type);if(error)return send(400,{error});
+ }
  if(action.type==='rate'&&num(action.value))data.rate=action.value;
  else if(action.type==='upsert'&&valid(action.value)){
   const r=action.value,i=data.records.findIndex(x=>x.id===r.id);

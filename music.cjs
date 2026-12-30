@@ -6,6 +6,19 @@ const {save,channels,inspect,cover,bundle,digest,previewOnly,publishable}=requir
 const {materials,recommend,receiver}=require('./music-delivery.cjs');
 const media=require('./music-export.cjs');
 const composer=require('./music-compose.cjs');
+const {settings,languages,genres}=require('./music-language.cjs');
+function localCredits(song){
+ const {language,genre}=settings(song);
+ const name=languages[language].label+' · '+genres[genre].label;
+ const provider=language==='zh'?composer.voice:'eSpeak NG '+language;
+ const prompt=[name,song.style===genres[genre].label?'':song.style,song.bpm+' BPM'].filter(Boolean).join(' · ');
+ return {info:{language,genre,subject:name,prompt},provider};
+}
+const {prepare,writingZip,lineIndex}=require('./music-production.cjs');
+const {plan,feedback}=require('./music-daily.cjs');
+const {proposals,expand}=require('./music-research.cjs');
+const chartData=require('./music-charts.cjs');
+const study=require('./music-study.cjs');
 const {clip}=require('./music-clip.cjs');
 const destinations=Object.keys(channels),limit=128*1024*1024;
 function check(condition,message){if(!condition)throw Error(message)}
@@ -22,21 +35,27 @@ function create(root,options={}){
  const get=(d,id)=>{const t=d.tracks.find(x=>x.id===id);check(t,'找不到作品');return t};
  const events=(t,text)=>t.events.unshift({at:stamp(),text});
  function add(d,c){
-  check(!d.tracks.some(t=>t.title===c.title||t.lyrics===c.lyrics&&c.style!==1),'已有相同标题或歌词，请修改');
+  check(!d.tracks.some(t=>t.title===c.title||t.lyrics===c.lyrics&&c.style!==1&&!(c.genre&&t.genre&&c.genre!==t.genre)),'已有相同标题或歌词，请修改');
   const t={...c,id:randomUUID(),created:stamp(),cost:0,versions:[],master:'',releases:{},reports:{},events:[]};
   events(t,'建立创作稿');d.tracks.unshift(t);return t;
  }
+ // Recompute the comparisons once per catalog revision, including after edits to other songs.
+ let checks=new Map(),checkedRev=-1;
  function view(){
-  const {net,cn,...summary}=db.market;
-  const charts=[net,cn].filter(Boolean).map(x=>({url:x.url,at:x.at,failed:x.failed,count:x.rows?.length||0,top:x.rows?.slice(0,5)}));
-  return {orders:[],...db,market:{...summary,charts},tracks:db.tracks.map(t=>({...t,versions:t.versions.map(v=>({...v,previewOnly:previewOnly(v)})),recommended:recommend(t)?.hash,totals:totals(t)})),strategy:strategy(db),styles,library,channels,error,refreshing,incoming,wavDir:path.join(dir,'wav'),materialsDir:path.join(dir,'materials'),exports:exportsDesk.list()};
+  if(db.rev!==checkedRev){
+   const index=lineIndex(db.tracks);
+   checks=new Map(db.tracks.filter(t=>t.full).map(t=>[t.id,prepare(t,db.tracks,index)]));checkedRev=db.rev;
+  }
+  return {autoPreview:options.autoPreview??true,feedback:feedback(db.tracks),orders:[],studies:[],languages,genres,canSaveMiaoxiang:true,...db,market:chartData.summary(db.market),tracks:db.tracks.map(t=>({...t,production:checks.get(t.id),versions:t.versions.map(v=>({...v,previewOnly:previewOnly(v)})),recommended:recommend(t)?.hash,totals:totals(t)})),strategy:strategy(db),styles,library,channels,error,refreshing,incoming,wavDir:path.join(dir,'wav'),materialsDir:path.join(dir,'materials'),exports:exportsDesk.list()};
  }
  function audio(d,t,bytes,externalId='',provider=''){
-  check(!t.approval&&!t.archived,'已定稿或归档');
+  check(!t.approval&&!t.external&&!t.archived,'已登记、定稿或归档');
   check(bytes.length<=limit&&t.versions.length<8,'每版限 128 MB，每首限 8 版');
   const result=(options.inspect||inspect)(bytes);
   check(!d.tracks.some(x=>x.versions.some(v=>v.hash===result.hash)),'该录音已经导入');
-  result.fileHash=digest(bytes);result.at=stamp();result.provider=provider||null;result.source=externalId?(provider||'本地')+' · '+externalId:'手动导入';
+  result.fileHash=digest(bytes);
+  if(exportsDesk.list().some(r=>r.previewOnly&&r.source===result.fileHash))result.previewOnly=true;
+  result.at=stamp();result.provider=provider||null;result.source=externalId?(provider||'本地')+' · '+externalId:'手动导入';
   save(path.join(dir,'audio',result.hash+'.wav'),bytes);
   t.versions.push(result);events(t,result.issues.length?'技术筛查未通过':'录音待试听');
  }
@@ -54,14 +73,41 @@ function create(root,options={}){
   check(/^20\d\d-(0[1-9]|1[0-2])$/.test(o.period)&&o.period<=date().slice(0,7),'结算月份不正确');
   const plays=integer(o.plays,1e12),saves=integer(o.saves,1e12),cents=integer(o.cents,1e11);
   const key=o.channel+':'+o.period;
-  t.reports[key]={channel:o.channel,period:o.period,plays,saves,cents};
+  const completed=o.completed==null?null:integer(o.completed,plays);
+  t.reports[key]={channel:o.channel,period:o.period,plays,saves,cents,...(completed==null?{}:{completed})};
   events(t,o.channel+' · '+o.period+' 对账');
  }
  function apply(o,bytes){
   check(o.rev===db.rev,'资料已更新，请关闭后刷新再试');
   const d=structuredClone(db);
   if(o.type==='plan')add(d,concept(d,o.style==null?undefined:integer(o.style,styles.length-1)));
+  else if(o.type==='fullDraft'){
+   const title=field(o.title,80),lyrics=field(o.lyrics,5000),prompt=field(o.prompt,900);
+   const {genre}=settings({language:'zh',genre:o.genre});
+   const idea=field(o.idea,300),audience=field(o.audience,80);
+   check(/\[Chorus\]/i.test(lyrics),'请标记 [Chorus] 副歌');
+   add(d,{title,lyrics,prompt,genre,full:true,language:'zh',subject:'原创 · '+genres[genre].label,style:3,
+    brief:{idea,audience},question:field(o.question,160),reason:idea+' · '+audience});
+  }
+  else if(o.type==='miaoxiang'){
+   const {language,genre}=settings(o);
+   const subject='妙响 · '+languages[language].label+' · '+genres[genre].label;
+   add(d,{title:field(o.title,80),prompt:field(o.prompt,900),lyrics:field(o.lyrics,5000),
+    language,genre,subject,style:3,studio:'miaoxiang',reason:'妙响创作稿 · 录音来源及发行授权待核实'});
+  }
+  else if(o.type==='pitch'){
+   const draft=proposals({...d,market:chartData.current(d.market)}).find(t=>t.title===o.title);
+   check(draft,'该选题已使用或数据已变更，请刷新后再选');
+   add(d,draft);
+  }
+  else if(o.type==='chartImport'){
+   check(!refreshing,'榜单正在更新，请稍后重试');
+   chartData.importList(d.market,o.key,o.rows);
+  }
   else if(o.type==='schedule'){check(typeof o.enabled==='boolean','开关状态不正确');d.enabled=o.enabled}
+  else if(o.type==='autoPreview'){
+   check(typeof o.enabled==='boolean','请设置是否制作样歌');d.autoPreview=o.enabled;
+  }
   else if(o.type==='order'){
    d.orders??=[];
    const old=o.id?d.orders.find(x=>x.id===o.id):null;
@@ -85,16 +131,34 @@ function create(root,options={}){
   }else{
    const t=get(d,o.id);
    switch(o.type){
+    case 'sample':
+     check(t.daily&&!t.approval&&!t.archived&&!t.external&&t.sample?.state!=='queued','当前无法制作样歌');
+     t.sample={state:'queued',job:randomUUID()};break;
+    case 'sodaReceipt':{
+     check(!t.approval&&!t.archived&&o.confirmed===true,'请确认汽水音乐实际发布状态');
+     const ref=field(o.ref,360),status=o.status;
+     check(['已上线','下架'].includes(status)&&(t.external||status==='已上线'),'无效的汽水音乐状态');
+     check(!d.tracks.some(x=>x!==t&&x.releases['汽水音乐']?.ref===ref),'该回执已关联其他作品');
+     t.external=true;
+     if(t.sample?.state==='queued')delete t.sample;
+     t.releases['汽水音乐']={ref,status,at:stamp(),origin:'汽水外部登记'};
+     events(t,'汽水外部登记 · '+status+' · '+ref);break;
+    }
+    case 'expand':
+     check(!t.external&&expand(t),'仅可扩写尚未改动、未导入录音的选题初稿');t.full=true;events(t,'保留原稿并生成发行与获客稿');break;
     case 'edit':
-     check(!t.approval&&!t.archived&&!t.versions.length,'已导入录音，请另建创作稿');
+     check(!t.approval&&!t.external&&!t.archived&&!t.versions.length,'已登记发布或导入录音，请另建创作稿');
+     if(t.title!==o.title||t.lyrics!==o.lyrics||t.prompt!==o.prompt)delete t.sample;
      t.editedAt=Date.now();t.title=field(o.title,80);t.lyrics=field(o.lyrics,5000);t.prompt=field(o.prompt,900);
+     if(t.full&&o.question!==undefined)t.question=field(o.question,160);
+     if(t.full&&o.shots!==undefined){check(Array.isArray(o.shots)&&o.shots.length===3,'请填写三段分镜');t.shots=o.shots.map(x=>field(x,200))}
      check(!d.tracks.some(x=>x!==t&&x.title===t.title),'标题已存在');events(t,'更新创作稿');break;
     case 'audio':audio(d,t,bytes);break;
     case 'archive':
      check(!t.approval,'已定稿作品请按平台记录状态');t.archived=!t.archived;events(t,t.archived?'已归档':'已恢复');break;
     case 'approve':{
      const m=t.versions.find(x=>x.hash===o.master);
-     check(!t.archived&&!t.approval&&m&&!m.issues.length,'录音未通过技术筛查或已锁定');
+     check(!t.external&&!t.archived&&!t.approval&&m&&!m.issues.length,'录音未通过技术筛查或已锁定');
      check(!previewOnly(m),'此版本仅供试听，不能用于发行');
      check(o.confirmed===true&&Array.isArray(o.channels)&&o.channels.length&&o.channels.every(k=>destinations.includes(k)),'请选择有权发行的渠道并确认试听');
      t.approval={artist:field(o.artist),rights:field(o.rights,500),credits:field(o.credits,500),channels:[...new Set(o.channels)],at:stamp()};
@@ -115,7 +179,7 @@ function create(root,options={}){
   for(const t of db.tracks){
    if(t.archived)continue;
    materials(dir,t,options.renderCover);
-   if(!recommend(t)){
+   if(!t.external&&!recommend(t)){
     const key=t.id+'.creation.json',f=path.join(base,key);
     const spec=json({id:t.id,format:'WAV',title:t.title,style:t.prompt,lyrics:t.lyrics,revision:digest(json([t.title,t.prompt,t.lyrics]))});
     wanted.add(key);if(!fs.existsSync(f)||fs.readFileSync(f,'utf8')!==spec)save(f,spec);
@@ -167,31 +231,79 @@ function create(root,options={}){
   incoming=scan(db.tracks);
   if(before!==db.rev)exchange();
  }
+ let rendering=false;
+ async function renderNext(){
+  if(rendering||producing)return;
+  const t=db.tracks.find(x=>x.sample?.state==='queued'&&!x.archived&&!x.approval&&!x.external);
+  if(!t)return;
+  const current=()=>db.tracks.find(x=>x.id===t.id&&x.sample?.job===t.sample.job&&!x.archived&&!x.approval&&!x.external);
+  rendering=true;
+  try{
+   let sample;
+   try{
+    const bytes=await (options.renderDaily||require('./music-preview.cjs'))(t);
+    if(!current())return;
+    const row=await exportsDesk.processFile(require('node:stream').Readable.from([bytes]),t.title+'-本地样歌.wav',t,
+     (file,row)=>{row.previewOnly=true;return '本地电子样歌 · 仅供试听'});
+    sample={state:'ready',key:row.key};
+   }catch(e){sample={state:'failed',message:e.code?'制作失败，请检查本地依赖和磁盘空间':e.message}}
+   if(!current())return;
+   const next=structuredClone(db);
+   get(next,t.id).sample=sample;commit(next);
+  }finally{rendering=false}
+ }
  async function tick(force=false){
   if(busy)return;busy=true;
   try{
-   ingest();receive();exchange();error='';
+   error='';
+   try{ingest();receive();exchange()}catch{error='收件或队列写入失败，将自动重试'}
    const morning=stamp().slice(-5)>='09:00';
-   const due=morning&&(!db.market.day||db.market.day<date()||db.market.attempt?.slice(-5)<'09:00');
-   const retry=db.market.sample===0&&Date.now()-Date.parse(db.market.attempt?.replace(' ','T')+':00+08:00')>3600000;
-   if(force||due||retry){
-    refreshing=true;const result=await market(db.market,options.request);
-    commit({...db,market:result});refreshing=false;
+   try{
+    const due=morning&&(!db.market.day||db.market.day<date()||db.market.attempt?.slice(-5)<'09:00');
+    const retry=chartData.pending(db.market,options.env);
+    if(force||due||morning&&retry.length){
+     refreshing=true;const result=await market(db.market,options.request,options.env,force||due?undefined:retry);
+     commit({...db,market:result});
+    }
+   }catch{error='榜单更新失败，继续自主选题'}finally{refreshing=false}
+   const day=date();
+   if(db.enabled&&db.planned!==day&&stamp().slice(-5)>='09:00'&&!db.tracks.some(t=>t.daily?.day===day)){
+    const d=structuredClone(db);
+    const draft=plan({...d,market:chartData.current(d.market)},day);
+    const t=add(d,draft);d.planned=day;
+    if(d.autoPreview??options.autoPreview??true)t.sample={state:'queued',job:randomUUID()};
+    commit(d);exchange();
    }
-   if(db.enabled&&db.planned!==date()&&morning&&db.tracks.filter(t=>!t.archived&&!t.versions.some(v=>!v.issues.length)).length<5){
-    const d=structuredClone(db),draft=concept(d);
-    add(d,draft);d.planned=date();commit(d);exchange();
-   }
-  }catch(e){error='后台处理失败，请检查音乐目录';console.error('Music:',e.message)}
+  }catch(e){error=e.message.startsWith('当前素材')?e.message:'后台处理失败，请检查音乐目录';console.error('Music:',e.message)}
   finally{busy=false;refreshing=false}
+  void renderNext().catch(()=>{error='保存试听信息失败，将自动重试'});
  }
  async function handle(req,res,send){
+  function streamWav(filename){
+   const size=fs.statSync(filename).size;
+   const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/),start=range?Number(range[1]):0,end=range&&range[2]?Math.min(size-1,Number(range[2])):size-1;
+   if(start>end)return send(416,{});
+   res.setHeader('Accept-Ranges','bytes');res.setHeader('Content-Type','audio/wav');res.setHeader('Content-Length',end-start+1);
+   if(range){res.statusCode=206;res.setHeader('Content-Range','bytes '+start+'-'+end+'/'+size)}
+   return fs.createReadStream(filename,{start,end}).on('error',()=>res.destroy()).pipe(res);
+  }
   const url=new URL(req.url,'http://localhost'),u=url.pathname;
   try{
    if(req.method==='GET'){
     if(u==='/api/music')return send(200,view());
+    if(u==='/api/music/chart')return send(200,{rev:db.rev,rows:chartData.list(db.market,url.searchParams.get('key'))});
     if(u==='/api/music/export/file')return exportsDesk.download(url,req,res,send);
+    if(u==='/api/music/study'){
+     const s=study.find(db,url.searchParams.get('id')),take=s.takes.find(v=>v.fileHash===url.searchParams.get('hash'));
+     check(take,'未找到样歌');return streamWav(study.file(dir,take));
+    }
     const t=get(db,url.searchParams.get('id'));
+    if(u==='/api/music/writing'){
+     check(t.full,'没有双版创作稿');
+     const bytes=writingZip(t,db.tracks);
+     res.writeHead(200,{'Content-Type':'application/zip','Content-Length':bytes.length,'Content-Disposition':'attachment; filename="OWT-writing-'+t.id+'.zip"'});
+     return res.end(bytes);
+    }
     if(u==='/api/music/clip'){
      const v=t.versions.find(x=>x.hash===url.searchParams.get('hash'));
      check(v?.clip,'未找到短视频');
@@ -199,7 +311,7 @@ function create(root,options={}){
      check(fs.existsSync(filename),'请重新生成短视频');
      res.setHeader('Content-Type','video/mp4');
      res.setHeader('Content-Length',fs.statSync(filename).size);
-     if(url.searchParams.has('download'))res.setHeader('Content-Disposition','attachment; filename="OWT-15s.mp4"');
+     if(url.searchParams.has('download'))res.setHeader('Content-Disposition','attachment; filename="OWT-'+(v.clip.duration||15)+'s.mp4"');
      return fs.createReadStream(filename).on('error',()=>res.destroy()).pipe(res);
     }
     if(u==='/api/music/cover'){res.setHeader('Content-Type','image/png');return res.end(cover(t,240))}
@@ -226,12 +338,8 @@ function create(root,options={}){
     }
     if(u==='/api/music/audio'){
      const v=t.versions.find(x=>x.hash===url.searchParams.get('hash'));check(v,'未找到录音');
-     const filename=path.join(dir,'audio',v.hash+'.wav'),size=fs.statSync(filename).size;
-     const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/),start=range?Number(range[1]):0,end=range&&range[2]?Math.min(size-1,Number(range[2])):size-1;
-     if(start>end)return send(416,{});
-     res.setHeader('Accept-Ranges','bytes');res.setHeader('Content-Type','audio/wav');res.setHeader('Content-Length',end-start+1);
-     if(range){res.statusCode=206;res.setHeader('Content-Range','bytes '+start+'-'+end+'/'+size)}
-     return fs.createReadStream(filename,{start,end}).on('error',()=>res.destroy()).pipe(res);
+     const filename=path.join(dir,'audio',v.hash+'.wav');
+     return streamWav(filename);
     }
     return send(404,{});
    }
@@ -249,7 +357,8 @@ function create(root,options={}){
     }
     const exported=await exportsDesk.processFile(input,filename,t,(file,row)=>{
      const d=structuredClone(db),current=get(d,t.id);
-     if(hash||current.archived||current.approval)return '仅导出文件';
+     if(exportsDesk.list().some(x=>x.previewSources?.includes(row.source))){row.previewOnly=true;return '本地样歌 · 仅供试听'}
+     if(hash||current.archived||current.approval||current.external)return '仅导出文件';
      if(t.title!==current.title||t.lyrics!==current.lyrics||t.prompt!==current.prompt)return '创作稿已变更，未入库';
      if(fs.statSync(file).size>limit)return 'WAV 超过曲库大小限制，已单独导出';
      try{audio(d,current,fs.readFileSync(file),row.title+' · '+row.ext.toUpperCase()+' 导出','本地')}
@@ -266,25 +375,46 @@ function create(root,options={}){
    const o=isAudio?{type:'audio',id:url.searchParams.get('id'),rev:Number(url.searchParams.get('rev'))}:JSON.parse(bytes.toString('utf8'));
    if(o.type==='refresh'){await tick(true);return send(200,view())}
    if(o.rev!==db.rev)return send(409,{error:'资料已更新，请刷新后重试'});
-   if(['write','compose','clip'].includes(o.type)&&!isAudio){
+   if(['write','compose','clip','study'].includes(o.type)&&!isAudio){
     check(!producing,'另一项制作正在进行，请稍后再试');producing=true;
     try{
-     if(o.type==='write')return send(200,await composer.write(field(o.idea,300)));
+     if(o.type==='write')return send(200,await composer.write({idea:field(o.idea,600),...settings(o),full:o.full===true}));
+     if(o.type==='study'){
+      const d=structuredClone(db),result=await study.run(dir,d,o);
+      if(db.rev!==o.rev)return send(409,{error:'制作期间资料已变化，请刷新后重新试听'});
+      const {s,finished}=result;
+      if(finished){
+       const {song,parts}=finished;
+       const {info,provider}=localCredits(song);
+       const t=add(d,{title:song.title,style:3,...info,bpm:song.bpm,lyrics:study.lyrics(song),reason:'合成语音商用权未核实，仅供试听',studyId:s.id});
+       audio(d,t,result.bytes,provider+' · 电子唱腔','OWT');
+       Object.assign(t.versions[0],{previewOnly:true,chorus:parts.find(p=>p.key==='hook').start/composer.rate,hookLines:song.lines.slice(4)});
+       if(s.orderId){
+        const order=d.orders?.find(x=>x.id===s.orderId);check(order&&!order.work,'订单已关联其他作品');order.work=t.id;order.at=stamp();
+       }
+       s.trackId=t.id;events(t,'采纳制作稿 V'+(s.current+1)+' · '+s.log.at(-1).note);
+      }
+      study.store(dir,result);commit(d);
+      if(finished)try{exchange()}catch{error='队列写入失败，将自动重试'}
+      return send(200,{...view(),studyId:s.id});
+     }
      if(o.type==='clip'){
       const t=get(db,o.id),v=t.versions.find(x=>x.hash===o.hash);
       check(!t.archived&&v&&!v.issues.length,'录音未通过检查或已归档');
-      const cut=await clip(dir,t,v,o.publicUse===true);
+      const cut=await clip(dir,t,v,o.publicUse===true,{start:o.start,duration:o.duration});
+      check(db.rev===o.rev,'制作时曲库已更新，请重新确认片段');
       const d=structuredClone(db),current=get(d,t.id);
       current.versions.find(x=>x.hash===v.hash).clip=cut;
-      events(current,cut.privateCut?'生成 15 秒试听样片':'已确认短视频推广权并生成 15 秒视频');
+      events(current,cut.privateCut?'生成 '+cut.duration+' 秒试听样片':'已确认短视频推广权并生成 '+cut.duration+' 秒视频');
       commit(d);return send(200,view());
      }
      const title=field(o.title,40),style=field(o.style,160),bpm=o.bpm;
      if(o.orderId)check(db.orders?.some(x=>x.id===o.orderId),'订单不存在');
-     const made=await composer.compose({title,style,bpm,lines:o.lines});
+     const song={title,style,bpm,lines:o.lines,...settings(o)};
+     const made=await composer.compose(song),{info,provider}=localCredits(song);
      const d=structuredClone(db);
-     const t=add(d,{title,style:3,prompt:style+' · '+bpm+' BPM',bpm,lyrics:made.lyrics,reason:'合成语音商用权未核实，仅供试听',subject:'本机电子样歌'});
-     audio(d,t,made.bytes,composer.voice+' · 电子唱腔','OWT');
+     const t=add(d,{title,style:3,...info,bpm,lyrics:made.lyrics,reason:'合成语音商用权未核实，仅供试听'});
+     audio(d,t,made.bytes,provider+' · 电子唱腔','OWT');
      const v=t.versions[0];v.previewOnly=true;v.chorus=made.chorus;
      if(o.orderId){
       const order=d.orders.find(x=>x.id===o.orderId);
@@ -294,10 +424,11 @@ function create(root,options={}){
      commit(d);exchange();return send(200,{...view(),generatedId:t.id});
     }finally{producing=false}
    }
-   apply(o,bytes);try{exchange()}catch(e){error='队列写入失败，将自动重试'}
+   apply(o,bytes);if(o.type==='sample')void renderNext().catch(()=>{error='保存试听信息失败，将自动重试'});
+   try{exchange()}catch(e){error='队列写入失败，将自动重试'}
    return send(200,view());
   }catch(e){return send(400,{error:e.code?'文件读写失败':e.message})}
  }
- return {handle,tick,apply,view,exchange,receive};
+ return {handle,tick,renderNext,apply,view,exchange,receive,business:()=>({rev:db.rev,tracks:db.tracks,orders:db.orders})};
 }
 module.exports={create};

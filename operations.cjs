@@ -23,7 +23,7 @@ function candidates(db,view,ledger){
  let records=ledger.records;
  try{records=records.concat(csvRows(ledger.csv||'',[]))}catch{/* The ledger UI reports malformed CSV separately. */}
  for(const r of records){
-  if(r.stage===5||!r.note?.trim()||r.day<date(-29)||r.day>date()||r.bidId)continue;
+  if(r.stage===5||r.projectId||!r.note?.trim()||r.day<date(-29)||r.day>date()||r.bidId)continue;
   add({signal:'note:'+r.id+':'+createHash('sha256').update(r.note).digest('hex'),origin:'访谈记录',title:dirs[r.dir]+' · '+r.day,detail:r.note,kind:1});
  }
  if(view.running||!view.updated)return sources;
@@ -60,12 +60,12 @@ function prepare(db,s,types,existing){
  const text=s.detail.trim().slice(0,6000),title=s.title.trim().slice(0,160);
  const kind=s.kind??(/^[^,，\n]+[,，]\s*\d+(?:\.\d+)?[,，]\s*\d+[,，]\s*\d+[,，]\s*\d+\s*$/m.test(text)?2:/评论|评价|反馈/.test(text)?1:3);
  const p=plan({...s,title,detail:kind===2?'广告投放\n'+text:text});
- const shared={title,createdAt:now,updatedAt:now,artifactUrl:s.url||'',opportunityId:s.opportunityId||'',projectId:s.projectId||'',status:'已完成'};
+ const shared={title,createdAt:now,updatedAt:now,artifactUrl:s.url||'',opportunityId:s.opportunityId||'',projectId:s.projectId||'',status:'待反馈'};
  const root=existing||{...shared,id:id(),factory:'data',kind:types.data[kind],signal:s.signal,detail:text};
  const analysis=studio.draft({factory:'data',kind:root.kind,detail:text});
  if(kind===2&&analysis.startsWith('每行按'))throw Error('广告数据格式不正确');
  const recommendation=`${p.topic} · ${p.question}`;
- Object.assign(root,{origin:s.origin,sampleDay:date(),published:s.published,deadline:s.deadline,bidId:s.bidId,runId:root.id,updatedAt:now,status:'已完成',recommendation,output:`${recommendation}\n${p.idea}\n\n${analysis}`});
+ Object.assign(root,{origin:s.origin,sampleDay:date(),published:s.published,deadline:s.deadline,bidId:s.bidId,runId:root.id,updatedAt:now,status:'待反馈',recommendation,output:`${recommendation}\n${p.idea}\n\n${analysis}`});
  const page={...shared,id:id(),runId:root.id,parentId:root.id,factory:'design',kind:types.design[0],tool:'靛蓝',detail:root.output,output:`${p.topic}试用\n${p.question}\n${p.idea}\n申请试用`};
  const app={...shared,id:id(),runId:root.id,parentId:page.id,factory:'software',kind:types.software[0],tool:p.tool,detail:page.output,steps:[p.question,p.step,p.check]};
  app.output=studio.draft(app)+'\n'+p.check;

@@ -31,7 +31,7 @@ function materials(dir,t,render=cover){
  }
  const info={title:t.title,aiGenerated:true,artist:t.approval?.artist||null,
   credits:t.approval?.credits||null,channels:t.approval?.channels||[],
-  status:t.approval?'母带已确认':recommend(t)?'待试听确认':t.versions.some(previewOnly)?'仅供试听':'待录音',
+  status:t.external?'汽水外部登记 · '+t.releases['汽水音乐'].status:t.approval?'母带已确认':recommend(t)?'待试听确认':t.versions.some(previewOnly)?'仅供试听':'待录音',
   masterSha256:selected?.fileHash||null};
  write('metadata.json',JSON.stringify(info,null,2));
 }
@@ -54,7 +54,7 @@ function receiver(dir,accept){
     const matches=tracks.filter(t=>[stem,stem.replace(/ \(\d+\)$/,'')].includes(t.title.normalize('NFC'))||t.id===stem);
     if(matches.length!==1)throw Error('请用唯一作品名或作品 ID 命名');
     const t=matches[0];
-    if(t.approval||t.archived)throw Error('作品已锁定或归档');
+    if(t.approval||t.archived||t.external)throw Error('作品已锁定或归档');
     if(t.editedAt&&stat.mtimeMs<t.editedAt)throw Error('文件早于最新改稿，请核对后手动导入');
     const key=[stat.size,stat.mtimeMs,t.id,t.editedAt].join('/');
     if(seen.get(name)!==key){seen.set(name,key);continue}

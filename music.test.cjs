@@ -9,6 +9,12 @@ const {strategy,styles,concept}=require('./music-strategy.cjs');
 const {date}=require('./sources.cjs');
 const request=async url=>{
  const rows=Array.from({length:12},(_,i)=>({id:String(i+1),name:'夜路'+i,genres:[{name:'R&B'}]}));
+ if(url.includes('qishui.com'))return Response.json({chart:{id:'7036274230471712007',title:'热歌榜',release_time:Math.floor(Date.now()/1000),
+  track_ranks:rows.map((r,i)=>({track:{name:r.name,id:'700000000000000000'+i}}))}});
+ if(url.includes('y.qq.com')){
+  const topId=JSON.parse(new URL(url).searchParams.get('data')).detail.param.topid;
+  return Response.json({code:0,detail:{code:0,data:{data:{topId,title:topId===26?'热歌榜':'抖音热歌榜',updateTime:date(),song:rows.map((r,i)=>({rank:i+1,songId:r.id,title:r.name}))}}}});
+ }
  return new Response(url.includes('apple.com')?JSON.stringify({feed:{results:rows}}):rows.map(r=>`<a href="/song?id=${r.id}">${r.name}</a>`).join(''));
 };
 function setup(t,options={}){
@@ -16,34 +22,235 @@ function setup(t,options={}){
  const root=fs.mkdtempSync(path.join(temp,'owt-music-'));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const dir=path.join(root,'music');
- const music=create(root,{request,renderCover:()=>Buffer.from('test sleeve'),...options});
+ const music=create(root,{request,autoPreview:false,env:{},renderCover:()=>Buffer.from('test sleeve'),...options});
  const apply=(o,bytes)=>music.apply({rev:music.view().rev,...o},bytes);
  return {root,dir,music,apply};
 }
-test('上海时间每日建稿、重启去重、积压上限、暂停与恢复',async t=>{
+test('妙响只保存创作稿，保留外语长句，不产生录音、授权或发行任务',t=>{
+ const {root,dir,music,apply}=setup(t);
+ const draft={type:'miaoxiang',title:'밤의 길',language:'ko',genre:'dance',prompt:'合成器舞曲，电子女声，128 BPM',
+  lyrics:'[Verse]\n오늘 밤은 네가 떠난 거리를 혼자 천천히 걸어 볼래\n[Chorus]\n안녕',approval:{artist:'x'},provider:'x'};
+ const song=apply(draft).tracks[0];
+ assert.equal(song.studio,'miaoxiang');assert.equal(song.lyrics,draft.lyrics);
+ assert.equal(song.approval,undefined);assert.equal(song.provider,undefined);
+ assert.deepEqual(song.versions,[]);assert.equal(song.recommended,undefined);
+ assert.throws(()=>apply(draft),/已有相同/);
+ for(const invalid of [{language:'xx'},{genre:'xx'},{title:' '},{prompt:'x'.repeat(901)},{lyrics:' '}]){
+  assert.throws(()=>apply({...draft,title:'Other',lyrics:'Other',...invalid}),/请选择|必填/);
+ }
+ apply({...draft,type:'edit',id:song.id,title:'새벽'});
+ music.exchange();
+ assert.deepEqual(fs.readdirSync(path.join(dir,'outbox')),[song.id+'.creation.json']);
+ const saved=create(root).view().tracks[0];
+ assert.equal(saved.title,'새벽');assert.equal(saved.language,'ko');assert.equal(saved.studio,'miaoxiang');
+});
+test('上海时间每日建稿、重启去重、不受待录音数量限制、暂停与恢复',async t=>{
  let now=Date.parse('2026-01-01T08:59:00+08:00');
  t.mock.method(Date,'now',()=>now);
  const {music,root,dir,apply}=setup(t);
  await music.tick();assert.equal(music.view().tracks.length,0);
  now+=60000;await Promise.all([music.tick(),music.tick()]);
  const {tracks,market}=music.view();
- assert.equal(market.sample,24);assert.equal(tracks.length,1);
+ assert.equal(market.sample,48);assert.equal(tracks.length,1);
  assert.equal(tracks[0].subject,'夜路');assert.equal(tracks[0].style,3);
  const f=path.join(dir,'outbox',tracks[0].id+'.creation.json');
  assert.equal(JSON.parse(fs.readFileSync(f)).style,tracks[0].prompt);
  await create(root,{request}).tick();assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'catalog.json'))).rev,music.view().rev);
  for(let i=0;i<6;i++){now+=86400000;await music.tick()}
- assert.equal(music.view().tracks.length,5);
- apply({type:'schedule',enabled:false});apply({type:'archive',id:tracks[0].id});await music.tick();
- assert.equal(fs.existsSync(f),false);assert.equal(music.view().tracks.length,5);
- apply({type:'schedule',enabled:true});await music.tick();assert.equal(music.view().tracks.length,6);
+ const week=music.view().tracks;
+ assert.equal(week.length,7);
+ assert.deepEqual(week.map(t=>t.language).reverse(),['zh','en','ko','zh','en','ko','zh']);
+ assert.ok(week.every((t,i)=>t.full&&t.production.check.chars>0&&t.genre!==week[i+1]?.genre));
+ now+=86400000;apply({type:'schedule',enabled:false});apply({type:'archive',id:tracks[0].id});await music.tick();
+ assert.equal(fs.existsSync(f),false);assert.equal(music.view().tracks.length,7);
+ apply({type:'schedule',enabled:true});await music.tick();assert.equal(music.view().tracks.length,8);
+});
+test('跨年轮换，题材冷却，库内标题、词、首句和移调旋律去重',()=>{
+ const {plan}=require('./music-daily.cjs'),db={tracks:[],market:{}};
+ const fields=[new Set(),new Set(),new Set(),new Set()];
+ for(let i=0;i<90;i++){
+  const day=new Date(Date.UTC(2026,11,1+i)).toISOString().slice(0,10);
+  const t=plan(db,day),tune=t.daily.tune;
+  const values=[t.title,t.lyrics,t.lyrics.match(/\[Chorus\]\n(.+)/)[1],tune.slice(1).map((v,j)=>v-tune[j]).join(',')];
+  values.forEach((v,j)=>{assert.ok(!fields[j].has(v));fields[j].add(v)});
+  assert.ok(!db.tracks.slice(0,3).some(x=>x.subject===t.subject));
+  assert.notEqual(t.genre,db.tracks[0]?.genre);
+  assert.equal(t.language,['zh','en','ko'][i%3]);
+  db.tracks.unshift(t);
+ }
+});
+test('汽水外部登记无需母带，月报覆盖并校验完播，不产生发行包',async t=>{
+ const {music,apply,dir}=setup(t);
+ const song=apply({type:'miaoxiang',language:'en',genre:'dance',title:'Ferry',lyrics:'A ticket for the ferry',prompt:'Upbeat'}).tracks[0];
+ const id=song.id,o={type:'sodaReceipt',id,ref:'soda-demo',status:'已上线',confirmed:true};
+ assert.throws(()=>apply({...o,confirmed:false}),/确认/);
+ const r={type:'report',id,channel:'汽水音乐',period:date().slice(0,7),plays:500,saves:30,cents:700,completed:350};
+ assert.throws(()=>apply(r),/先登记/);
+ apply(o);apply(r);apply({...r,cents:800});
+ assert.throws(()=>apply({...r,completed:501}),/范围/);
+ const x=apply({type:'cost',id,cents:200});
+ assert.equal(x.tracks[0].totals.net,600);assert.equal(x.tracks[0].approval,undefined);
+ assert.equal(x.feedback.rows.find(r=>r.genre==='dance').completion,.7);
+ assert.throws(()=>apply({type:'edit',id}),/已登记/);
+ music.exchange();assert.deepEqual(fs.readdirSync(path.join(dir,'outbox')),[]);
+ apply({...o,status:'下架'});
+});
+test('真实已报曲风按净额、收藏率、可比完播率择优，保留探索',()=>{
+ const {feedback,plan}=require('./music-daily.cjs');
+ const item=(genre,completed)=>({genre,title:'a',lyrics:'b',reports:{x:{plays:50,saves:2,cents:400,completed}},cost:200});
+ const tracks=[item('pop',30),item('pop',30),item('dance',40),item('dance',40)];
+ assert.equal(feedback(tracks.slice(1)).leader,null);
+ assert.equal(feedback(tracks).leader,'dance');
+ assert.equal(plan({tracks,market:{}},date()).genre,'dance');
+ tracks[0].cost=0;assert.equal(feedback(tracks).leader,'pop');
+ tracks[0].cost=200;tracks[1].reports.x.saves=4;assert.equal(feedback(tracks).leader,'pop');
+ for(const t of tracks.slice(0,3))t.daily={};
+ assert.notEqual(plan({tracks,market:{}},date()).genre,'pop');
+});
+test('后台样歌出错不影响次日建稿，编辑时丢弃过时结果，可独立关闭样歌',async t=>{
+ let now=Date.parse('2026-01-01T09:00:00+08:00'),finish;
+ t.mock.method(Date,'now',()=>now);
+ const {music,apply}=setup(t,{autoPreview:true,renderDaily:()=>new Promise((_,reject)=>{finish=reject})});
+ await music.tick();const first=music.view().tracks[0];
+ assert.equal(first.sample.state,'queued');
+ finish(Error('测试失败'));await new Promise(setImmediate);
+ assert.equal(music.view().tracks[0].sample.state,'failed');
+ now+=86400000;await music.tick();const second=music.view().tracks[0];
+ assert.equal(second.language,'en');
+ apply({type:'edit',id:second.id,title:'Changed',lyrics:second.lyrics,prompt:second.prompt});
+ finish(Error('过时错误'));await new Promise(setImmediate);assert.equal(music.view().tracks[0].sample,undefined);
+ apply({type:'autoPreview',enabled:false});now+=86400000;await music.tick();
+ assert.equal(music.view().tracks.length,3);assert.equal(music.view().tracks[0].sample,undefined);
 });
 test('榜单失效时标记缓存、停止使用过期信号',async t=>{
  let offline=false;
  const {music}=setup(t,{request:url=>offline?Promise.reject(Error('offline')):request(url)});
  await music.tick(true);offline=true;await music.tick(true);
  const x=music.view();assert.equal(x.market.sample,0);assert.equal(x.strategy.theme,'');
- assert.ok(x.market.charts.every(c=>c.failed&&c.count===12));
+ assert.ok(x.market.charts.every(c=>c.key==='dy'?c.blocked:c.failed&&c.count===12));
+});
+test('公开榜单与抖音参考周榜分开，授权后只采集音乐榜元数据',async t=>{
+ const calls=[];
+ const api=async(url,opts)=>{
+  calls.push(url);
+  if(url.includes('client_token')){
+   assert.equal(JSON.parse(opts.body).client_secret,'test-secret');
+   return Response.json({data:{access_token:'test-token'}});
+  }
+  if(url.includes('/billboard/')){
+   assert.equal(opts.headers['access-token'],'test-token');
+   return Response.json({data:{list:Array.from({length:10},(_,i)=>({rank:i+1,title:'海边'+i,author:'作者',use_count:20-i,share_url:'https://www.douyin.com/music/'+(100000000000+i)})).reverse()}});
+  }
+  return request(url);
+ };
+ const env={OWT_DOUYIN_CLIENT_KEY:'test-key',OWT_DOUYIN_CLIENT_SECRET:'test-secret'};
+ const {music,dir}=setup(t,{request:api,env});
+ await music.tick(true);
+ const {market}=music.view(),dy=market.charts.find(c=>c.key==='dy');
+ assert.equal(market.sample,58);assert.equal(dy.count,10);assert.equal(dy.top[0].uses,20);
+ assert.equal(market.charts.find(c=>c.key==='dyRef').reference,true);
+ assert.equal(market.charts.find(c=>c.key==='soda').top[0].id,'7000000000000000000');
+ assert.doesNotMatch(fs.readFileSync(path.join(dir,'catalog.json'),'utf8')+JSON.stringify(calls),/test-secret|test-token|test-key/);
+});
+test('手动榜单校验、当日优先，次日撤下，未授权不请求抖音',async t=>{
+ let now=Date.parse('2026-01-01T10:10:00+08:00');
+ t.mock.method(Date,'now',()=>now);
+ const {music,apply,root}=setup(t);
+ await music.tick();
+ const op={type:'chartImport',key:'dy',rows:[{rank:1,title:'海岸',artist:'甲'}]};
+ for(const invalid of [{key:'dyRef'},{key:'__proto__'},{rows:[]},{rows:[{rank:2,title:'乙'}]},{rows:[op.rows[0],{...op.rows[0],rank:2}]}])assert.throws(()=>apply({...op,...invalid}));
+ apply(op);apply({...op,key:'soda'});await music.tick(true);
+ const chart=key=>music.view().market.charts.find(c=>c.key===key);
+ assert.equal(chart('dy').manual,true);assert.equal(chart('soda').count,1);
+ assert.equal(create(root).view().market.sample,38);
+ now+=15*3600000;
+ assert.equal(music.view().market.sample,0);assert.equal(music.view().strategy.theme,'');assert.ok(chart('dy').cached);
+ now+=9*3600000;await music.tick();
+ assert.equal(chart('dy').blocked,true);assert.equal(chart('dy').cached,true);
+ assert.equal(chart('soda').count,12);assert.equal(music.view().market.sample,48);
+});
+test('单榜异常后保留缓存，一小时后只重试失败来源',async t=>{
+ let now=Date.parse('2026-01-01T10:10:00+08:00'),bad=false;
+ t.mock.method(Date,'now',()=>now);
+ const calls=[];
+ const {music}=setup(t,{request:async url=>{
+  calls.push(url);
+  if(bad&&url.includes('qishui.com'))return Response.json({chart:{id:'other'}});
+  return request(url);
+ }});
+ await music.tick();bad=true;await music.tick(true);
+ assert.equal(music.view().market.sample,36);
+ assert.ok(music.view().market.charts.find(c=>c.key==='soda').cached);
+ bad=false;calls.length=0;now+=3600000;await music.tick();
+ assert.equal(calls.length,1);assert.match(calls[0],/qishui/);assert.equal(music.view().market.sample,48);
+});
+test('研究按日留档，同日不覆盖基线，按同平台 ID 比较，不合并同名异唱',()=>{
+ const {research,history}=require('./music-research.cjs');
+ const rows=[{id:'1',title:'只有你',artist:'甲'},{id:'2',title:'小站',artist:'乙'}];
+ const prev=history({at:date(-1)+' 10:20',rows:rows.slice().reverse()},date());
+ const days=history({at:date()+' 10:20',rows,history:prev},date());
+ assert.deepEqual(days,prev);assert.equal(days.length,1);
+ const sources=[{key:'qq',chart:{rows,history:days}},{key:'soda',chart:{rows:[{id:'3',title:'只有你',artist:'丙'},{id:'4',title:'小 站',artist:'乙'}]}}];
+ const {themes,shared,rising}=research(sources);
+ assert.equal(themes.find(t=>t.name==='想念').hits,0);
+ assert.deepEqual(shared.map(g=>g.title),['小站']);
+ assert.equal(rising[0].prev,2);assert.equal(rising[0].rank,1);assert.equal(rising[0].days,2);
+ assert.equal(history({at:date(-8)+' 09:01',rows},date()).length,0);
+ assert.equal(research([{key:'dy',chart:{manual:true,history:prev,rows}}]).rising.length,0);
+});
+test('十二套发行与获客稿联动，纯歌词无标签，库内重复与副歌改动可追踪',()=>{
+ const {proposals}=require('./music-research.cjs');
+ const {prepare,writingZip}=require('./music-production.cjs');
+ const db={tracks:[],market:{themes:['想念','季节','夜路','回家','告白','告别'].map(name=>({name,distinct:2,evidence:[],supported:true}))}};
+ for(let i=0;i<12;i++){
+  const t=proposals(db)[0];assert.ok(t.full);t.id=String(i);db.tracks.push(t);
+  const p=prepare(t,db.tracks);
+  assert.deepEqual(p.check.issues,[],t.title);assert.equal(p.check.lines,44);
+  assert.ok(p.hook.includes(t.pitch.hook));assert.ok(p.copy.includes(t.title));assert.equal(p.shots.length,3);
+  const files=unzipSync(writingZip(t,db.tracks));
+  assert.equal(Object.keys(files).length,7);
+  assert.doesNotMatch(Buffer.from(files['01-发行/纯歌词.txt']).toString(),/\[Verse/);
+  assert.equal(Buffer.from(files['02-获客/副歌.txt']).toString(),p.hook);
+ }
+ const a=db.tracks[0],b=db.tracks[1];
+ assert.equal(proposals(db).length,0);
+ const other=prepare({...a,lyrics:b.lyrics},db.tracks);
+ assert.ok(other.check.matches.length>0);
+ assert.equal(other.check.hook[0],b.pitch.hook);
+ assert.ok(prepare({...a,lyrics:'[Verse]\n只有一句话'},db.tracks).check.issues.length>=2);
+});
+test('旧选题只允许无改动的草稿扩写一次，改稿同步分镜和双版内容',t=>{
+ const {apply,root,dir}=setup(t);
+ const {proposals}=require('./music-research.cjs');
+ const p=proposals({market:{themes:[{name:'告白',supported:true,distinct:2,evidence:[]}]},tracks:[]})[0];
+ const song=apply({type:'plan',style:0}).tracks[0];
+ const file=path.join(dir,'catalog.json'),db=JSON.parse(fs.readFileSync(file));
+ const lyrics=['[Verse]','闭馆铃声响过啦','书还停在第一页','我绕到地图那边','你也走回这条街','[Chorus]','多绕一排书架吧','等我把话说完呀','你把书签递给我','上面写着星期八'].join('\n');
+ Object.assign(db.tracks[0],{title:p.title,pitch:p.pitch,lyrics});fs.writeFileSync(file,JSON.stringify(db));
+ const x=create(root),op={type:'expand',id:song.id};
+ const a=x.apply({...op,rev:db.rev}).tracks[0];assert.equal(a.originalDraft.lyrics,lyrics);
+ assert.ok(a.production.check.chars>=250);
+ assert.throws(()=>x.apply({...op,rev:x.view().rev}),/扩写/);
+ const edited=x.apply({type:'edit',rev:x.view().rev,id:song.id,title:p.title,lyrics:a.lyrics.replaceAll(p.pitch.hook,'在窗前读完这页吧'),prompt:a.prompt,question:'哪一页？',shots:['翻书','合书','离开']}).tracks[0];
+ assert.equal(edited.production.question,'哪一页？');assert.match(edited.production.script,/在窗前读完这页吧/);
+ assert.match(edited.production.script,/合书/);assert.equal(edited.originalDraft.lyrics,lyrics);
+});
+test('选题需多榜且有多个独立歌名，采用保留依据、避开同题与旧钩子',t=>{
+ const {music,apply}=setup(t);
+ const put=(key,titles)=>apply({key,type:'chartImport',rows:titles.map((title,i)=>({title,rank:i+1}))});
+ put('qq',['想念海岛','想念海岛二']);
+ assert.deepEqual(music.view().strategy.pitches,[]);
+ put('qq',['想念海岛']);put('soda',['想念海岛']);
+ assert.deepEqual(music.view().strategy.pitches,[]);
+ put('soda',['想念海岛','想念云层']);
+ const p=music.view().strategy.pitches[0];
+ const op={type:'pitch',title:p.title},draft=apply(op).tracks[0];
+ assert.equal(draft.pitch.distinct,2);assert.equal(draft.pitch.evidence.length,2);
+ assert.ok(draft.lyrics.includes(p.hook));assert.doesNotMatch(draft.prompt+draft.lyrics,/想念海岛|想念云层/);
+ assert.throws(()=>apply(op),/选题/);
+ put('soda',['只有你']);assert.equal(music.view().tracks[0].pitch.distinct,2);
+ assert.deepEqual(music.view().strategy.pitches,[]);
+ for(const name of ['告别','告白'])assert.ok(concept({market:{themes:[{name,hits:2}]},tracks:[]},0).lyrics.includes('[Chorus]'));
 });
 test('旧版本冲突、草稿修订、错误回传归档、无效文件拒收',async t=>{
  const {dir,apply,music}=setup(t);
@@ -266,4 +473,96 @@ test('本地人声样歌经 HTTP 入库、关联订单、阻止发行并导出�
  const clip=result.tracks[0].versions[0].clip;
  assert.ok(clip.privateCut);assert.ok(fs.statSync(path.join(dir,'clips',clip.filename)).size>0);
  assert.equal(apply({type:'order',client:'试',brief:'短视频',channel:'线上',source:id,status:'咨询',quote:0,paid:0}).orders[0].source,id);
+});
+
+test('制作稿：整曲时间轴无重叠，在非整拍采样速度下仍按累计小节对齐',()=>{
+ const {structure}=require('./music-study.cjs');
+ for(const bpm of [80,83,96,107,112]){
+  const parts=structure(bpm,{intro:{bars:1},bridge:{bars:4}});
+  let frames=0;
+  for(const p of parts){assert.equal(p.start,frames);frames+=p.frames}
+  assert.equal(frames,Math.round(23*240*44100/bpm));
+  assert.equal(parts.find(p=>p.key==='hook').bars,8);
+ }
+ assert.throws(()=>structure(108,{intro:{bars:99}}),/范围/);
+});
+
+test('锁定副歌、段外 PCM 不变、听众无偏好与版本回退、复用和订单入库',{skip:!process.env.OWT_TEST_SING},async t=>{
+ const {apply,music,root,dir}=setup(t);
+ const order=apply({type:'order',client:'测试',brief:'晚归',channel:'本地',status:'制作中',quote:0,paid:0}).orders[0];
+ const server=require('node:http').createServer((req,res)=>music.handle(req,res,(code,x)=>{res.writeHead(code);res.end(JSON.stringify(x))}));
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>{server.close();server.closeAllConnections()});
+ const origin='http://127.0.0.1:'+server.address().port;
+ let s;
+ async function post(step,values={},expected=200){
+  const body={type:'study',step,id:s?.id,base:s?.current,pending:s?.pending,rev:music.view().rev,...values};
+  const res=await fetch(origin+'/api/music',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(body)});
+  const x=await res.json();assert.equal(res.status,expected,x.error);
+  if(expected===200)s=x.studies.find(row=>row.id===x.studyId);
+  return x;
+ }
+ const raw=async i=>{
+  const r=await fetch(`${origin}/api/music/study?id=${s.id}&hash=${s.takes[i].fileHash}`);
+  assert.equal(r.status,200);const w=new (require('wavefile').WaveFile)(Buffer.from(await r.arrayBuffer()));return Buffer.from(w.data.samples);
+ };
+ const input={orderId:order.id,idea:'晚归',audience:'下班路上',goal:'第一句可辨',title:'小屋',style:'轻快',bpm:107,lines:Array(8).fill('小屋窗前雨丝斜')};
+ await post('start',{...input,refs:[{},{},{},{}]},400);
+ const draft=await post('start',{...input,lines:[...Array(4).fill(''),...input.lines.slice(4)]});assert.equal(draft.tracks.length,0);assert.equal(draft.orders[0].work,'');
+ await post('finish',{note:'不能直接入库'},400);
+ await post('extend',{note:'缺主歌'},400);
+ await post('extend',{note:'副歌保留',verse:input.lines.slice(0,4)});
+ const hook=await raw(0),full=await raw(1),part=s.takes[1].parts.find(p=>p.key==='hook');
+ assert.ok(full.subarray(part.start*4,(part.start+part.frames)*4).equals(hook));
+ const edit={key:'verse',change:'vocal',value:2,problem:'主歌太轻',preserve:'旋律'};
+ await post('edit',{...edit,rev:0},409);
+ await post('edit',edit);assert.equal(s.pending,2);
+ const edited=await raw(2),verse=s.takes[2].parts.find(p=>p.key==='verse');
+ assert.ok(edited.subarray(0,verse.start*4).equals(full.subarray(0,verse.start*4)));
+ assert.ok(edited.subarray((verse.start+verse.frames)*4).equals(full.subarray((verse.start+verse.frames)*4)));
+ assert.ok(!edited.equals(full));
+ await post('finish',{note:'尚未选择'},400);
+ const vote={choice:null,note:'没区别',who:'匿名一'};
+ await post('vote',vote);await post('vote',vote,400);
+ await post('choose',{choice:2,note:'选新版'});
+ await post('restore',{index:1});assert.equal(s.current,1);
+ await post('restore',{index:2});
+ const result=await post('finish',{note:'保留人声',reuse:true,pattern:'短句'});
+ const track=result.tracks[0],v=track.versions[0];assert.equal(v.hash,digest(edited));assert.equal(v.chorus,part.start/44100);
+ assert.equal(track.id,result.orders[0].work);assert.equal(v.previewOnly,true);
+ assert.throws(()=>apply({type:'approve',id:track.id,master:v.hash}),/仅供试听/);
+ assert.ok(!fs.existsSync(path.join(dir,'outbox',track.id+'.zip')));
+ const restored=create(root).view().studies[0];assert.equal(restored.takes[2].votes[0].choice,null);assert.equal(restored.asset.pattern,'短句');
+ const clipResult=await postClip();assert.equal(clipResult.start,v.chorus);assert.ok(clipResult.privateCut);
+ async function postClip(){
+  const res=await fetch(origin+'/api/music',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({type:'clip',id:track.id,hash:v.hash,rev:music.view().rev,publicUse:true})});
+  const x=await res.json();assert.equal(res.status,200,x.error);return x.tracks[0].versions[0].clip;
+ }
+});
+
+test('外语词稿按词或音节分拍，拒绝混用和不支持的语言',()=>{
+ const {units}=require('./music-language.cjs'),{checkSong}=require('./music-compose.cjs');
+ assert.deepEqual(units("We're riding home!",'en'),["we're",'riding','home']);
+ assert.equal(units('다시 만날 그날에','ko').length,7);
+ for(const [language,line] of [['ko','Too many words'],['en','두 바퀴의 여름'],['en','a b'],['ko','서울'],['other','夜雨落窗前']]){
+  assert.throws(()=>checkSong({language,lines:Array(8).fill(line),bpm:96}));
+ }
+});
+test('英语与韩语：换曲风改变伴奏，改词保留原始副歌版本',async t=>{
+ const {dir}=setup(t),study=require('./music-study.cjs'),{section}=require('./music-compose.cjs');
+ const db={tracks:[],studies:[]};
+ const config={step:'start',idea:'旅行',goal:'副歌清晰',audience:'通勤',bpm:100,style:'试听'};
+ for(const [language,words,change] of [['en','We follow tiny lights',"We keep dancing until the streets turn gold"],['ko','밤바람이 불어','거리 위로 파란 바람이 불어와']]){
+  const made=await study.run(dir,db,{...config,title:language,language,genre:'groove',lines:[...Array(4).fill(''),...Array(4).fill(words)]});
+  study.store(dir,made);const {s,take}=made;
+  const edited=await study.run(dir,db,{step:'edit',id:s.id,base:0,key:'hook',change:'line',index:4,value:change,problem:'开头',preserve:'伴奏'});
+  assert.equal(take.song.lines[4],words);assert.equal(edited.take.song.lines[4],change);
+  assert.notEqual(edited.take.fileHash,take.fileHash);assert.equal(edited.take.seconds,take.seconds);
+  if(language==='en'){
+   const hashes=new Set();
+   for(const genre of ['ballad','dance','groove','pop']){
+    const frames=await section({...take.song,genre,lines:Array(8).fill(words)},take.parts[0]);hashes.add(digest(frames));
+   }
+   assert.equal(hashes.size,4);
+  }
+ }
 });

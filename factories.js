@@ -12,15 +12,25 @@ const taskBy=id=>workData?.factories?.find(x=>x.id===id);
 const choices=(list,current)=>list.map(x=>`<option ${x===current?'selected':''}>${h(x)}</option>`).join('');
 const linkTo=url=>url&&/^https?:\/\//i.test(url)?`<a href="${h(url)}" target="_blank" rel="noopener noreferrer">原文 ↗</a>`:'';
 const outcomes=()=> (workData?.factories||[]).filter(t=>!t.runId||t.runId===t.id).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
-const groupFor=x=>x.archived?'archive':x.opportunityId||x.projectId?'active':'pending';
+function groupFor(x){
+ const op=workData?.opportunities.find(o=>o.id===x.opportunityId);
+ const p=workData?.projects.find(p=>p.id===x.projectId||op&&p.opportunityId===op.id);
+ if(x.archived||op?.stage==='关闭'||p&&workData.decisions?.projects[p.id]?.review)return 'archive';
+ return x.opportunityId||x.projectId?'active':'pending';
+}
 function factorySummary(){
+ if(demo)return '';
  const count=outcomes().filter(x=>groupFor(x)==='pending').length;
- return count?`<section class="card ow-section reviewCount">${title('待决策 <sup>'+count+'</sup>',more(12))}</section>`:'';
+ return decisions.streams()+(count?`<section class="card ow-section reviewCount">${title('待决策 <sup>'+count+'</sup>',more(12))}</section>`:'');
 }
 function renderDesk(){
+ if($('decisionDesk')){
+  const expanded=$('decisionDesk').querySelector('details')?.open;$('decisionDesk').innerHTML=decisions.desk();
+  if(expanded&&$('decisionDesk').querySelector('details'))$('decisionDesk').querySelector('details').open=true;
+ }
  const all=outcomes(),focus=[...workData.opportunities,...workData.projects].find(x=>x.id===focusId);
  const items=all.filter(x=>focus?[x.opportunityId,x.projectId].includes(focusId):groupFor(x)===deskTab);
- const tabs=[['pending','待决策'],['active','跟进中'],['archive','已归档']];
+ const tabs=[['pending','待决策'],['active','跟进中'],['archive','已结束 / 归档']];
  $('deskTabs').innerHTML=focus?`<button data-tab="active" aria-pressed="true">${h(focus.name)} ${svg('close',15)}</button>`:tabs.map(([id,label])=>`<button data-tab="${id}" aria-pressed="${deskTab===id}">${label}${id==='pending'?`<sup>${all.filter(x=>groupFor(x)===id).length}</sup>`:''}</button>`).join('');
  $('deskBody').innerHTML=items.map(x=>factoryButton('open',`<span class="sourceIcon">${svg(x.projectId?'folder':x.opportunityId?'bubble':'spark')}</span><span class="outcomeText"><small>${h(x.origin||x.kind)} · ${h(new Date(x.createdAt).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'}))}</small><b>${h(x.title)}</b><span>${h(x.recommendation||x.output||x.detail)}</span></span>${icon(15,17)}`,x.id,'outcomeRow')).join('')||'<p class="ow-empty">暂无记录</p>';
 }
@@ -31,7 +41,7 @@ function openOutcome(x){
  const detail=$('dialog');
  detail.innerHTML=`<article class="resultSheet">${title(h(root.title),btn('close',icon(12,20),'plain'))}
  <div class="factory-actions">${h(root.origin)} ${h(root.published)} ${linkTo(root.artifactUrl)}${root.deadline?`<small>公告时间 ${h(root.deadline)}</small>`:''}</div>
- <p>${h(root.recommendation)}</p><details><summary>依据与验证</summary><small>${root.model?h(root.model):'本地规则 · 试用模板'}</small><p>${h(root.output)}</p><p>${h(root.detail)}</p></details>
+ <p>待验证 · ${h(root.recommendation)}</p>${root.projectId||root.opportunityId?decisions.button('view',root.projectId||root.opportunityId,'查看经营记录'):''}<details><summary>依据与验证</summary><small>${root.model?h(root.model):'本地规则 · 试用模板'}</small><p>${h(root.output)}</p><p>${h(root.detail)}</p></details>
  <div class="deliverables">${files.map(t=>`<div><b>${svg(t.factory,17)}${h(t.tool&&t.factory==='software'?t.tool:factoryMap[t.factory].name)}</b>${t.factory==='content'?factoryButton('edit','编辑草稿',t.id):factoryButton('previewFile','预览',t.id)+factoryButton('downloadFile','下载',t.id)}</div>`).join('')}</div>
  <div class="foot">${factoryButton('archive',root.archived?'恢复':'归档',root.id,'plain')}${post?factoryButton('feedback','客户反馈',post.id,''):''}${!root.opportunityId&&!root.projectId&&!root.archived?factoryButton('convert','纳入商机',root.id,'primary'):''}</div><div class="red" id="workError" role="alert"></div></article>`;
  if(!detail.open)detail.showModal();
@@ -45,7 +55,7 @@ function factoryRender(){
   $('main').innerHTML=`<section class="launch">${orbit}<h1>今日工作台</h1>
    <form id="composer"><textarea id="request" rows="2" maxlength="6000" aria-label="经营目标" placeholder="补充一个经营目标或需求…"></textarea>
    <div class="composeBar"><button id="submitRequest" title="提交需求（Enter）" aria-label="提交需求">${svg('arrow',22)}</button></div></form></section>
-   <div id="deskAlert"></div><section class="feed"><div id="deskTabs" role="group" aria-label="工作进展"></div><div id="deskBody"></div></section>`;
+   <div id="deskAlert"></div><div id="decisionDesk"></div><section class="feed"><div id="deskTabs" role="group" aria-label="工作进展"></div><div id="deskBody"></div></section>`;
   const input=$('request');input.value=requestText;
   input.oninput=()=>{requestText=input.value;$('submitRequest').disabled=!requestText.trim();input.style.height='auto';input.style.height=input.scrollHeight+'px'};
   input.oninput();
@@ -237,7 +247,8 @@ document.addEventListener('click',e=>{
  if(!item)return;
  if(action==='open')return openOutcome(item);
  if(action==='edit')return factoryForm(item.factory,item);
- if(action==='convert'||action==='archive')return workSave(action,{id});
+ if(action==='convert')return workSave(action,{id}).then(ok=>{if(ok)decisions.dossier(taskBy(id).opportunityId)});
+ if(action==='archive')return workSave(action,{id});
  if(action==='previewFile'){
   const p=studio.build(item),panel=popup(item.factory==='design'?'页面原型':item.tool,`<style>${p.css}</style>${p.body}`);
   studio.run(panel.querySelector('.tryout'));return;

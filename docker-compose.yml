@@ -9,6 +9,8 @@ services:
     environment:
       OWT_PORT: "${OWT_PORT:-5278}"
       OWT_OLLAMA_URL: "${OWT_OLLAMA_URL:-http://host.docker.internal:11434}"
+      OWT_DOUYIN_CLIENT_KEY: "${OWT_DOUYIN_CLIENT_KEY:-}"
+      OWT_DOUYIN_CLIENT_SECRET: "${OWT_DOUYIN_CLIENT_SECRET:-}"
       OWT_COMPETITORS: "${OWT_COMPETITORS:-}"
       OWT_POSTIZ_KEY: "${OWT_POSTIZ_KEY:-}"
       OWT_POSTIZ_CHANNELS: "${OWT_POSTIZ_CHANNELS:-}"

@@ -100,7 +100,7 @@ const acquisition=(()=>{
    <div id="as-profit"></div>
    ${area('scope','试点范围与交付物',v.scope)}${area('accept','如何验收',v.accept,2)}${area('exclude','不含项目',v.exclude,2)}
    <small>导出不含成本、利润和访谈备注。</small>
-   <div class="as-footer">${btn('as-preview','预览报价')}${restricted()?'<span class="tag">仅作需求研究</span>':converted(r)?'<span class="tag ok">已转线索</span>':btn('as-lead','转为真实线索','primary')}</div></section></div></div>`;
+   <div class="as-footer">${btn('as-preview','预览报价')}${restricted()?'<span class="tag">仅作需求研究</span>':converted(r)?'<span class="tag ok">已转线索</span>':btn('as-lead','纳入商机','primary')}</div></section></div></div>`;
   calculate();
  }
  function script(i){
@@ -177,8 +177,7 @@ const acquisition=(()=>{
   if(a==='as-lead'){
    if(restricted()||converted(record))return toast('请重新核对商机状态');
    const p=catalog[draft.product],manual=record===custom;
-   edit(null,{...(manual?{}:{bidId:record.id}),name:draft.buyer.slice(0,80),dir:p.dir,channel:manual?'自主开发':'中国政府采购网',follow:day(),next:p.ask,note:[manual?'':record.title,record.url,draft.notes,'试点方向 · '+p.name,plan().scope].filter(Boolean).join('\n').slice(0,2000)});
-   $('editForm').querySelector('.hint').textContent='确认保存后才新增真实线索。试报价和预计工时不计入账本。';
+   workForm('opportunity',{...(manual?{}:{bidId:record.id}),name:(draft.buyer||record.title||'').slice(0,120),source:manual?'自主开发':'公开采购',url:record.url||'',follow:day(),next:p.ask,evidence:draft.notes.slice(0,2000),offer:[p.name,plan().scope].join(' · ').slice(0,2000)});
   }
  });
  return {open};

@@ -4,13 +4,15 @@
   "private": true,
   "scripts": {
     "start": "node server.cjs",
-    "test": "node --test music.test.cjs"
+    "test": "node --test work.test.cjs music.test.cjs gigs.test.cjs"
   },
   "dependencies": {
+    "@echogarden/espeak-ng-emscripten": "0.3.5",
     "fflate": "0.8.2",
     "node-llama-cpp": "^3.22.5",
     "pngjs": "7.0.0",
-    "wavefile": "11.0.0"
+    "wavefile": "11.0.0",
+    "pinyin-pro": "3.29.5"
   },
   "optionalDependencies": {
     "@ffmpeg-installer/win32-x64": "4.1.0",

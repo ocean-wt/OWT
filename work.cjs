@@ -1,9 +1,9 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 
-const operations=require('./operations.cjs');
+const operations=require('./operations.cjs'),decisions=require('./decisions.cjs');
 const industries=['不限 / 待判断','软件与互联网','制造业','零售与电商','医疗健康','教育培训','金融与保险','物流与供应链','建筑与地产','专业服务','政府与公共事业','农业与食品','能源与环境','文旅与生活服务','其他'];
-const stages=['待评估','已验证','已联系','已访谈','已报价','项目中','已交付','复购','关闭'];
+const stages=['待评估','已验证','已联系','已访谈','已报价','已接单','项目中','已交付','复购','关闭'];
 const projectStages=['待启动','进行中','待验收','已交付','暂停'];
 const factories=['data','design','software','content'];
 const factoryTypes={
@@ -17,10 +17,10 @@ const today=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10);
 const id=()=>crypto.randomUUID();
 function validDate(v,optional=true){return optional&&v===''||typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v}
 function str(v,max=2000){return typeof v==='string'&&v.length<=max}
-function create(dir){
+function create(dir,lookupBid=()=>null){
  const file=path.join(dir,'workspace.json');
  if(!fs.existsSync(file))fs.writeFileSync(file,JSON.stringify({rev:0,opportunities:[],projects:[],events:[],factories:[]},null,2));
- const read=()=>{const value=JSON.parse(fs.readFileSync(file,'utf8'));return {...value,factories:value.factories||[]}};
+ const read=()=>{const value=JSON.parse(fs.readFileSync(file,'utf8'));return {proofs:[],...value,factories:value.factories||[]}};
  const write=data=>{const tmp=file+'.'+crypto.randomUUID()+'.tmp';fs.writeFileSync(tmp,JSON.stringify(data,null,2));fs.renameSync(tmp,file)};
  function automate(view,ledger){
   const db=read();
@@ -46,10 +46,31 @@ function create(dir){
   const n={...d,rev:d.rev+1,opportunities:[...d.opportunities],projects:[...d.projects],events:[...d.events],factories:[...d.factories]};
   const event=(opportunityId,kind,text)=>n.events.unshift({id:id(),opportunityId,kind,text,at:new Date().toISOString()});
   const o=action.value;
+  if(action.type==='capacity'){
+   if(!Number.isFinite(o)||o<0||o>168)return {status:400,error:'本周可用时间应在 0–168 小时之间'};
+   n.capacity=o;return persist(n);
+  }
+  if(action.type==='proof'){
+   const error=decisions.addProof(n,o);return error?{status:400,error}:persist(n);
+  }
   if(action.type==='opportunity'&&o&&str(o.name,120)&&o.name.trim()&&industries.includes(o.industry)&&stages.includes(o.stage)&&['source','url','evidence','pain','offer','next'].every(k=>str(o[k]||'',2000))&&validDate(o.follow)&& (o.url===''||/^https?:\/\//i.test(o.url))){
    const i=n.opportunities.findIndex(x=>x.id===o.id),old=i>=0?n.opportunities[i]:null;
+   if(o.bidId&&!old){
+    const bid=lookupBid(o.bidId);
+    if(!bid||bid.expired||bid.noSub||bid.reference||bid.mark==='hide')return {status:400,error:'请重新核对公告期限和合作条件'};
+    if(n.opportunities.some(x=>x.bidId===bid.id||x.url===bid.url))return {status:400,error:'该来源已纳入商机'};
+    o.url=bid.url;o.source='公开采购';o.stage='待评估';
+    const {title,url,buyer,published,scope,checked,seen,time,kind}=bid;
+    o.original={title,url,buyer,published,scope,checked,seen,time,kind};
+   }else if(old){o.original=old.original;o.bidId=old.bidId;if(old.bidId)o.url=old.url}
+   else delete o.original;
+   const error=decisions.opportunityGuard(n,o,old);if(error)return {status:400,error};
    const item={...o,id:old?.id||id(),updatedAt:new Date().toISOString(),createdAt:old?.createdAt||new Date().toISOString()};
    if(i<0)n.opportunities.unshift(item);else n.opportunities[i]=item;
+   if(item.bidId){
+    const source=n.factories.find(t=>t.bidId===item.bidId&&t.runId===t.id);
+    if(source)for(const task of n.factories)if(task.runId===source.id)task.opportunityId=item.id;
+   }
    event(item.id,old?.stage===item.stage?'更新记录':'阶段变更',old&&old.stage!==item.stage?`${old.stage} → ${item.stage}`:'更新了商机信息');
    return persist(n);
   }
@@ -60,9 +81,10 @@ function create(dir){
    const linked=o.opportunityId?n.opportunities.find(x=>x.id===o.opportunityId):null;
    if(o.opportunityId&&!linked)return {status:400,error:'找不到关联商机'};
    const i=n.projects.findIndex(x=>x.id===o.id),old=i>=0?n.projects[i]:null;
+   const error=decisions.projectGuard(n,o,old);if(error)return {status:400,error};
    const item={...o,id:old?.id||id(),updatedAt:new Date().toISOString(),createdAt:old?.createdAt||new Date().toISOString()};
    if(i<0)n.projects.unshift(item);else n.projects[i]=item;
-   if(linked){const oi=n.opportunities.indexOf(linked);n.opportunities[oi]={...linked,stage:n.projects.filter(p=>p.opportunityId===linked.id).every(p=>p.stage==='已交付')?'已交付':'项目中',updatedAt:item.updatedAt}}
+   if(linked)decisions.syncProject(n,linked.id,item.updatedAt);
    event(linked?.id||'',old?'项目更新':'项目启动',item.name+' · '+item.stage+(item.next?' · '+item.next:''));
    return persist(n);
   }
@@ -113,10 +135,11 @@ function create(dir){
    const current=task(typeof o==='string'?o:o?.id);
    if(!current)return {status:404,error:'找不到任务'};
    if(action.type==='convert'){
-    if(current.factory!=='data'||current.opportunityId||current.projectId||(current.childId&&!current.runId))return fail('请从未关联的数据任务创建商机');
+    if(current.archived||current.factory!=='data'||current.opportunityId||current.projectId||(current.childId&&!current.runId))return fail('请从未关联的数据任务创建商机');
+    if(current.artifactUrl&&n.opportunities.some(x=>x.url===current.artifactUrl))return fail('该来源已有商机，请核对原有记录');
     current.opportunityId=id();current.updatedAt=now;
     if(current.runId)for(const t of n.factories)if(t.runId===current.runId)t.opportunityId=current.opportunityId;
-    n.opportunities.unshift({id:current.opportunityId,name:current.title.slice(0,120),industry:industries[0],stage:stages[0],source:current.origin||current.kind,url:current.artifactUrl,evidence:current.detail.slice(0,2000),pain:(current.output||'').slice(0,2000),offer:'',follow:today(),next:'访谈潜在客户，验证付费意愿',createdAt:now,updatedAt:now});
+    n.opportunities.unshift({id:current.opportunityId,name:current.title.slice(0,120),bidId:current.bidId,industry:industries[0],stage:stages[0],source:current.origin||current.kind,url:current.artifactUrl,evidence:'',pain:(current.recommendation||current.output||'').slice(0,2000),offer:'',follow:today(),next:'访谈潜在客户，验证付费意愿',createdAt:now,updatedAt:now});
     event(current.opportunityId,'新增商机','建立待评估商机：'+current.title);
     return persist(n);
    }

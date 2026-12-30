@@ -28,7 +28,7 @@ function inspect(bytes){
  if(peak<.001)issues.push('接近静音');
  if(clipped/n>.001)issues.push('满幅采样过多');
  if(longest/ch/rate>=8)issues.push('连续静音至少 8 秒');
- return {hash:digest(raw),seconds:Math.round(seconds),rate,ch,bits,peak:db(peak),rms:db(Math.sqrt(sum/n)),fullScaleRatio:clipped/n,longestSilence:longest/ch/rate,issues};
+ return {hash:digest(raw),seconds:Math.round(seconds),duration:seconds,rate,ch,bits,peak:db(peak),rms:db(Math.sqrt(sum/n)),fullScaleRatio:clipped/n,longestSilence:longest/ch/rate,issues};
 }
 // Original geometric sleeve, separate from the source audio. No remote artwork.
 function cover(t,size){

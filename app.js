@@ -93,7 +93,7 @@ function ledger(finance){
 function refreshList(){const rows=subset(),s=stats(rows);$('list').innerHTML=`<p class="info">${rows.length} 条记录　·　${page===3?`净收款 ${money(s.income)} − 直接支出 ${money(s.cost)} − 工时成本 ${money(s.labor)} = 预估收益 ${money(s.net)}`:`客户 ${s.customers} 家　·　已收款 ${s.payers} 家　·　复购 ${s.repeat} 家　·　付费转化 ${s.customers?fmt(round(s.payers/s.customers*100))+'%':'—'}`}</p>`+listTable(rows,page===3)}
 function hydrate(data){
  db=data;try{linked=csvRows(db.csv,invalid)}catch(e){linked=[];invalid=[e.message]}
- if(!ready){demo=!real().length&&localStorage.getItem('opc-view')!=='real'&&!db.warning&&!invalid.length;ready=true}
+ if(!ready){demo=localStorage.getItem('opc-view')==='demo';ready=true}
  if(demo&&real().length&&localStorage.getItem('opc-view')!=='demo')demo=false;
  render()
 }
@@ -104,7 +104,7 @@ async function sync(manual=false){
 }
 async function save(type,value){
  if(pending)return;pending=true;serial++;
- try{const res=await fetch('/api/ledger',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rev:db.rev,type,value})});const x=await res.json();if(!res.ok)throw Error(x.error||'保存失败');$('dialog').close();demo=false;localStorage.setItem('opc-view','real');hydrate(x);toast(type==='delete'?'记录已删除':'已保存到我的账本')}
+ try{const res=await fetch('/api/ledger',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rev:db.rev,type,value})});const x=await res.json();if(!res.ok)throw Error(x.error||'保存失败');$('dialog').close();demo=false;localStorage.setItem('opc-view','real');hydrate(x);void workLoad();toast(type==='delete'?'记录已删除':'已保存到我的账本')}
  catch(e){$('formError').textContent=e.message}finally{pending=false}
 }
 function goals(rows){
@@ -127,6 +127,7 @@ function render(){
  renderRail(n);
  $('mode').innerHTML=page===5?'':(demo?'<span class="badge demo">演示数据</span>':'')+btn('switch',demo?'我的账本 '+icon(7,15):'查看演示','link');
  renderSync();document.title=pages[page]+' · OWT';
+ if(page===7||page===10)void workLoad();
  if(page===10){acquisition.open();return}
  if(page===11){workRender();return}
  if(page===12){factoryRender();return}
@@ -147,16 +148,17 @@ function modal(label,content,actions){
  $('dialog').showModal()
 }
 function edit(id,prefill={}){
- const r=id?all().find(x=>x.id===id):{name:'',id:crypto.randomUUID(),dir:filter<0?1:filter,stage:0,day:day(),...prefill},locked=!!id&&(demo||id.startsWith('csv'));
+ const r=id?{...all().find(x=>x.id===id),...prefill}:{name:'',id:crypto.randomUUID(),dir:filter<0?1:filter,stage:0,day:day(),...prefill},locked=!!id&&(demo||id.startsWith('csv'));
+ const projectRow=workData?.projects.find(p=>p.id===r.projectId);
  const field=(k,label,type='text',attrs='')=>`<label>${label}<input name="${k}" type="${type}" value="${h(r[k]??'')}" ${type==='number'?'min="0" max="1000000000" step=".01" placeholder="0"':'maxlength="2000"'} ${attrs}></label>`;
  modal(!id?'新增业务记录':locked?'记录详情':'编辑业务记录',`<p class="hint">${locked?(demo?'这是虚构的演示记录。':'该记录来自跟踪表，请在原 CSV 中修改。'):demo?'保存后将切换到你的真实账本。':'同一笔订单请更新累计金额，避免重复统计。'}</p><fieldset ${locked?'disabled':''}>
  ${field('name','客户名称或代号 *','text','required')}${field('day','业务日期 *','date','required max="'+day()+'"')}
- <label>业务方向<select name="dir">${opts(dirs,r.dir)}</select></label><label>当前进度<select name="stage">${opts(stages,r.stage)}</select></label>
- ${field('channel','客户渠道')}<label class="check"><input type="checkbox" name="sample" ${r.sample||r.stage===2?'checked':''}>已取得授权样本</label>
- ${field('quote','报价（元）','number')}${field('cash','本单累计实收（元）','number')}${field('again','额外复购实收（元）','number')}${field('refund','累计退款（元）','number')}${field('cost','直接支出（元）','number')}${field('hours','投入工时（小时）','number')}${field('follow','下次跟进日期','date')}${field('next','下一步行动')}
- <label class="wide">访谈与验收备注<textarea name="note" maxlength="2000" rows="2">${h(r.note)}</textarea></label></fieldset>`,locked?btn('close','关闭'):((id?btn('delete','删除','danger'):'')+btn('close','取消')+'<button class="primary">保存记录</button>'));
+ <label>业务方向<select name="dir" required>${r.dir===-1?'<option value="">选择业务方向</option>':''}${opts(dirs,r.dir)}</select></label><label>当前进度<select name="stage">${opts(stages,r.stage)}</select></label>
+ ${r.projectId?`<small class="wide">项目 · ${h(projectRow?.name||r.projectId)}</small>`:''}${field('channel','客户渠道')}<label class="check"><input type="checkbox" name="sample" ${r.sample||r.stage===2?'checked':''}>已取得授权样本</label>
+ ${field('quote','报价（元）','number')}${field('cash','本单累计实收（元）','number')}${r.projectId?field('receipt','流水 / 退款凭据位置'):field('again','额外复购实收（元）','number')}${field('refund','累计退款（元）','number')}${field('cost','直接支出（元）','number')}${field('hours','投入工时（小时）','number')}${field('follow','下次跟进日期','date')}${field('next','下一步行动')}
+ <label class="wide">访谈与验收备注<textarea name="note" maxlength="2000" rows="2">${h(r.note)}</textarea></label></fieldset>`,locked?btn('close','关闭'):((id&&!r.projectId?btn('delete','删除','danger'):'')+btn('close','取消')+'<button class="primary">保存记录</button>'));
  const f=$('editForm');f.elements.name.maxLength=80;
- f.onsubmit=e=>{e.preventDefault();if(locked)return;const v=Object.fromEntries(new FormData(f));v.name=v.name.trim();v.id=r.id;for(const k of ['cash','again','refund','cost','hours','quote','dir','stage'])v[k]=Number(v[k]);v.sample=v.stage===2||!!v.sample;
+ f.onsubmit=e=>{e.preventDefault();if(locked)return;const v=Object.fromEntries(new FormData(f));v.name=v.name.trim();v.id=r.id;for(const k of ['cash','again','refund','cost','hours','quote','dir','stage'])v[k]=Number(v[k]||0);if(r.projectId)v.projectId=r.projectId;v.sample=v.stage===2||!!v.sample;
  if(!v.name)return $('formError').textContent='请填写客户名称。';
  if(v.again&&!v.cash)return $('formError').textContent='填写额外复购前请先填写本单实收。';
  if(v.refund>v.cash+v.again)return $('formError').textContent='退款不能超过收款合计。';
@@ -166,7 +168,7 @@ function edit(id,prefill={}){
 }
 function download(){
  const safe=v=>'"'+String(typeof v==='string'&&/^\s*[=+\-@]/.test(v)?"'"+v:v).replaceAll('"','""')+'"';
- const rows=subset();const lines=[['业务日期','客户代号','业务方向','渠道','进度','已取样','报价元','实收元','第二次实收元','退款元','直接支出元','本人总工时','预估收益元','下次跟进日期','下一步','备注','来源'],...rows.map(r=>[r.day,r.name,dirs[r.dir],r.channel,stages[r.stage],r.sample||r.stage===2?'是':'否',r.quote,r.cash,r.again,r.refund,r.cost,r.hours,stats([r]).net,r.follow,r.next,r.note,demo?'虚构演示':r.id.startsWith('csv')?'跟踪表':'网站'])];
+ const rows=subset();const lines=[['业务日期','客户代号','业务方向','渠道','进度','已取样','报价元','实收元','第二次实收元','退款元','直接支出元','本人总工时','预估收益元','下次跟进日期','下一步','备注','项目ID','流水定位','来源'],...rows.map(r=>[r.day,r.name,dirs[r.dir],r.channel,stages[r.stage],r.sample||r.stage===2?'是':'否',r.quote,r.cash,r.again,r.refund,r.cost,r.hours,stats([r]).net,r.follow,r.next,r.note,r.projectId||'',r.receipt||'',demo?'虚构演示':r.id.startsWith('csv')?'跟踪表':'网站'])];
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.map(r=>r.map(safe).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download=(demo?'演示_':'')+'经营明细_'+day()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
 }
 document.addEventListener('click',e=>{

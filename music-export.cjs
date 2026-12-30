@@ -46,7 +46,8 @@ async function convert(input,stage,ext,track,key){
  else{
   args.push('-map',useCover?'1:v:0':'0:v:0','-map','0:a:0','-map_metadata','-1',
    '-c:v','libx264','-threads','2','-pix_fmt','yuv420p','-preset','veryfast','-c:a',...aac);
-  if(useCover)args.push('-shortest','-t',String(src.seconds));
+  // The looping cover has no natural end. Bound it by the audio clock, not a whole video frame.
+ if(useCover)args.push('-t',String(src.seconds));
   args.push(dst('mp4'));
  }
  if(src.codec==='mp3'&&src.container==='mp3')fs.copyFileSync(input,dst('mp3'));
@@ -104,6 +105,14 @@ function create(dir){
    const title=path.basename(name,path.extname(name)).replace(/[\x00-\x1f<>:"/\\|?*]/g,'_').slice(0,90)||'音轨';
    const row={key,title,created:Date.now(),trackId:track?.id||'',source,ext,...result};
    if(track)row.note=attach(path.join(stage,'track.wav'),row);
+   if(row.previewOnly){
+    row.previewSources=[];
+    for(const item of row.files){
+     const hash=createHash('sha256');
+     for await(const block of fs.createReadStream(path.join(stage,'track.'+item.format)))hash.update(block);
+     row.previewSources.push(hash.digest('hex'));
+    }
+   }
    save(path.join(stage,'export.json'),JSON.stringify(row,null,2));
    // Repair incomplete output from a previous run without discarding a user's saved files.
    if(fs.existsSync(folder(key))){

@@ -26,13 +26,14 @@ jobs:
             -d '{"rev":0,"type":"rate","value":123}' "$base/api/ledger"
           docker compose up --force-recreate --detach --wait --wait-timeout 120
           curl -fsS "$base/api/ledger" | jq -e '.rate == 123 and .rev == 1'
-      - name: Test Linux audio, video and speech
+      - name: Test business workflows, audio, video and speech
         run: |
           docker compose run --rm --no-deps -T \
             -v "$PWD/music.test.cjs:/app/music.test.cjs:ro" \
+            -v "$PWD/work.test.cjs:/app/work.test.cjs:ro" \
             -e OWT_TEST_SING=1 -e OWT_TEST_MP4=/tmp/sample.mp4 owt sh -ec '
               ffmpeg -loglevel error -f lavfi -i color=s=320x180 -f lavfi -i anullsrc -t 4 -c:v libx264 -c:a aac /tmp/sample.mp4
-              node --test music.test.cjs'
+              node --test work.test.cjs music.test.cjs'
       - if: failure()
         run: docker compose logs --tail=100
       - if: always()

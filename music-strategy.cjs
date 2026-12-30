@@ -1,9 +1,6 @@
 'use strict';
-const {date,stamp}=require('./sources.cjs');
-const charts={
- net:'https://music.163.com/discover/toplist?id=3778678',
- cn:'https://rss.marketingtools.apple.com/api/v2/cn/music/most-played/50/songs.json'
-};
+const {proposals}=require('./music-research.cjs');
+const {market,current,active}=require('./music-charts.cjs');
 const styles=[
  ['深夜华语','2000s Mandopop ballad, male vocal, breathy vocals, warm piano, soft strings, nostalgic'],
  ['松弛 Lo-fi','Lofi Hip Hop, chill, female humming, vinyl crackle, tape hiss, jazzy piano, demo quality'],
@@ -27,29 +24,6 @@ const scenes=[
  ['倒数第二盏灯','凌晨的小店还在营业','收音机陪我数着零钱','城市有太多扇窗','总有一盏灯肯等我'],
  ['搬家那天','钥匙摆在空荡的窗台','墙上还留着旧画的边','把夏天装进纸箱的时候','窗外又响起那年的蝉鸣']
 ];
-const themes=[['夜路',/夜|路|街|车|城/],['想念',/想|念|等|别|爱|你/],['季节',/夏|冬|春|秋|雨|雪|风/],['回家',/家|归|乡|月/]];
-async function market(previous={},request=fetch){
- const next={...previous,attempt:stamp()};
- const results=await Promise.allSettled(Object.values(charts).map(async url=>{
-  const r=await request(url,{signal:AbortSignal.timeout(11000),redirect:'error'});
-  if(!r.ok)throw Error('HTTP '+r.status);
-  return r.text();
- }));
- for(const [i,k] of Object.keys(charts).entries()){
-  try{
-   const raw=results[i].value;
-   const rows=k==='net'?[...raw.matchAll(/<a href="\/song\?id=(\d+)">([^<]+)<\/a>/g)].map(m=>({id:m[1],title:m[2]})):
-    JSON.parse(raw).feed.results.map(x=>({id:x.id,title:x.name,genre:x.genres.find(g=>g.name!=='音乐')?.name||'其他'}));
-   const unique=Array.from(new Map(rows.map(x=>[x.id,x])).values()).slice(0,k==='net'?100:50);
-   if(unique.length<10||unique.some(x=>!x.id||typeof x.title!=='string'))throw Error();
-   next[k]={at:stamp(),rows:unique,url:charts[k]};
-  }catch{next[k]={...previous[k],url:charts[k],failed:true}}
- }
- const recent=Object.keys(charts).flatMap(k=>!next[k].failed?next[k].rows:[]);
- next.themes=themes.map(([name,re])=>({name,hits:recent.filter(r=>re.test(r.title)).length})).sort((a,b)=>b.hits-a.hits);
- next.sample=recent.length;next.day=date();
- return next;
-}
 function totals(track){
  const rows=Object.values(track.reports);
  const sum=k=>rows.reduce((a,x)=>a+x[k],0);
@@ -64,12 +38,14 @@ function strategy(db){
  const eligible=scores.filter(x=>x.n>=2&&x.plays>=100).sort((a,b)=>b.net/b.n-a.net/a.n||b.saves/b.plays-a.saves/a.plays);
  const turn=db.tracks.length, explore=turn%4===3;
  const leader=eligible.length>=2&&!explore?eligible[0]:null;
- const rnb=db.market.cn?.failed?0:db.market.cn?.rows?.filter(r=>/R&B/i.test(r.genre)).length||0;
+ const rnb=!active(db.market,'cn')?0:db.market.cn?.rows?.filter(r=>/R&B/i.test(r.genre)).length||0;
  const rotation=rnb>=5?[3,1,2,0,4]:[0,1,2,3,4];
  const choice=leader?.style??rotation[turn%styles.length];
- const theme=db.market.themes?.find(t=>t.hits>0);
+ const snapshot=current(db.market);
+ const theme=snapshot.themes?.find(t=>t.hits>0&&t.supported!==false);
+ const pitches=proposals({...db,market:snapshot}).map(t=>t.pitch);
  const reason=leader?'按已报单曲净额优先，收藏率打破平局':(explore?'保留一轮探索':'样本不足，轮换测试')+(theme?' · 榜单标题线索：'+theme.name:'');
- return {scores,choice,reason,theme:theme?.name||''};
+ return {scores,choice,reason,pitches,theme:theme?.name||''};
 }
 function concept(db,requested,skip=0){
  const pick=strategy(db),style=requested??pick.choice;
@@ -80,6 +56,8 @@ function concept(db,requested,skip=0){
   '夜路':['把车票夹在旧书里','走过最后一家花店','让脚步替我回答','天亮以前再走一站'],
   '想念':['把晚安写了又擦去','你那边的灯还亮吗','有句话绕了很远的路','才敢说我想你'],
   '季节':['风把落叶送回窗边','雨在屋檐上停了一拍','我把冬天藏进抽屉','等一声春天的消息'],
+  '告白':['我把心事写成地址','投进街边蓝色邮筒','收件人站在身旁','正笑着拆那封信'],
+  '告别':['杯子各自有了纸箱','书架空出半边天空','你说楼下的车到了','我替你按亮了电梯'],
   '回家':['门边还放着我的拖鞋','饭菜的香从楼梯口飘来','那句你回来啦','是我走过最远的路']
  }[subject];
  const turn=offset%4;
