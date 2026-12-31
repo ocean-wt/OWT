@@ -22,6 +22,8 @@ jobs:
           base=http://127.0.0.1:5278
           curl -fsS "$base/" -o /dev/null
           curl -fsS "$base/api/music" -o /dev/null
+          curl -fsS "$base/api/runs" | jq -e '(.tasks | length) == 7 and (.tasks | any(.key == "lyrics"))'
+          curl -fsS "$base/api/runs/history" | jq -e 'type == "array"'
           curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
             -d '{"rev":0,"type":"rate","value":123}' "$base/api/ledger"
           docker compose up --force-recreate --detach --wait --wait-timeout 120
@@ -31,9 +33,11 @@ jobs:
           docker compose run --rm --no-deps -T \
             -v "$PWD/music.test.cjs:/app/music.test.cjs:ro" \
             -v "$PWD/work.test.cjs:/app/work.test.cjs:ro" \
+            -v "$PWD/gigs.test.cjs:/app/gigs.test.cjs:ro" \
+            -v "$PWD/runs.test.cjs:/app/runs.test.cjs:ro" \
             -e OWT_TEST_SING=1 -e OWT_TEST_MP4=/tmp/sample.mp4 owt sh -ec '
               ffmpeg -loglevel error -f lavfi -i color=s=320x180 -f lavfi -i anullsrc -t 4 -c:v libx264 -c:a aac /tmp/sample.mp4
-              node --test work.test.cjs music.test.cjs'
+              node --test work.test.cjs music.test.cjs gigs.test.cjs runs.test.cjs'
       - if: failure()
         run: docker compose logs --tail=100
       - if: always()

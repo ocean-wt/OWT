@@ -57,28 +57,34 @@ function brief(view,ledger){
   top,news,releases,counts:view.counts.map(r=>[r.name,r.total,r.week]),
   plan:follow.length?`先跟进 ${follow[0].name}，${follow[0].next||'确认下一步安排'}。`:top.length?top[0].action:'找一位潜在客户复盘最近一次重复劳动，核实当前成本和付费意愿。'};
 }
-function create(dir,ledger,request=readWeb,priority=()=>null){
+function create(dir,ledger,request=readWeb,priority=()=>null,runs){
  const file=path.join(dir,'intelligence.json'),archive=path.join(dir,'briefs');
  fs.mkdirSync(archive,{recursive:true});
- const gigs=require('./gigs.cjs').create(dir,request);
+ const gigs=require('./gigs.cjs').create(dir,request,Date.now,runs);
  let cache=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{bids:{},news:{},releases:{},sources:[]};
  let running=false,progress='',error='',started=0;
  const saveBrief=()=>{
+  const finish=runs?.start('brief');
+  try{
   const report=brief(summary(cache),ledger),first=priority();
   report.personal=gigs.view().rows.filter(x=>!x.stale&&!x.expired&&x.change&&!['不参与','已结束'].includes(x.record?.phase))
     .map(({title,url,kind,change})=>({title,url,kind,change}));
   if(first)report.plan=[first.name,first.reason,first.action].join(' · ');
   write(path.join(archive,date()+'.json'),report);
+  finish?.('已生成简报');
+  }catch(e){finish?.('生成失败','error','检查简报目录');throw e}
  };
  function view(day){
   const dates=fs.readdirSync(archive).filter(f=>/^\d{4}-\d\d-\d\d\.json$/.test(f)).map(f=>f.slice(0,10)).sort().reverse();
   const d=dates.includes(day)?day:dates[0];
   return {...summary(cache),gigs:gigs.view(),running,progress,error,dates,brief:d?JSON.parse(fs.readFileSync(path.join(archive,d+'.json'),'utf8')):null};
  }
+ function ready(){return !running&&Date.now()-started>=60000}
  async function refresh(){
-  if(running||Date.now()-started<60000)return;
+  if(!ready())return;
   running=true;started=Date.now();error='';
-  const personal=gigs.refresh();
+  const finish=runs?.start('market');
+  const personal=runs?.paused('gigs')?null:gigs.refresh();
   try{
    const list=feeds(),next=structuredClone(cache);
    next.sources=[];
@@ -115,8 +121,12 @@ function create(dir,ledger,request=readWeb,priority=()=>null){
    for(const r of Object.values(next.bids))r.mark=cache.bids[r.id]?.mark||'';
    await personal;
    next.updated=stamp();
-   write(file,next);cache=next;saveBrief();
-  }catch(e){error='更新未完成，请检查本地数据目录。';console.error(e.message)}
+   write(file,next);cache=next;
+   const bad=next.sources.filter(x=>x.error);
+   finish?.((next.sources.length-bad.length)+' / '+next.sources.length+' 个来源',bad.length===next.sources.length?'error':bad.length||next.detailErrors?'partial':'done',
+    [...bad.map(x=>x.name+' · '+x.error),...(next.detailErrors?[next.detailErrors+' 条详情未读到']:[])].join('，'));
+   if(!runs?.paused('brief'))saveBrief();
+  }catch(e){if(runs?.active.has('market'))finish?.('采集未完成','error','检查数据目录');error='更新未完成，请检查本地数据目录。';console.error(e.message)}
   finally{running=false;progress=''}
  }
  function mark(id,value){
@@ -126,8 +136,8 @@ function create(dir,ledger,request=readWeb,priority=()=>null){
  function tick(){
   gigs.tick();
   const due=stamp()>=date()+' 09:00'&&(!cache.updated||cache.updated<date()+' 09:00');
-  if(!cache.updated||due)void refresh();
+  if(!runs?.paused('market')&&(!cache.updated||due))void refresh();
  }
- return {view,refresh,mark,saveBrief,tick,gigs};
+ return {view,refresh,mark,saveBrief,tick,gigs,ready};
 }
 module.exports={create,score,brief};

@@ -68,6 +68,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('composeNew').onclick=()=>{
   if(!ready)return;
   closeRail();focusId='';deskTab='pending';if(page!==12)navigateTo(12);else factoryRender();
+  if($('goalBox')?.hidden)$('openGoal').click();
   if($('request')){$('request').focus();$('request').select();window.scrollTo(0,0)}
  };
  $('wordmark').onclick=closeRail;

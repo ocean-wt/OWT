@@ -84,7 +84,7 @@ function validRecord(v){
  return nums.every(k=>Number.isFinite(v[k])&&v[k]>=0&&v[k]<=1e7&&Math.abs(v[k]*100-Math.round(v[k]*100))<1e-6)
   &&['quantity','submitted','accepted'].every(k=>Number.isInteger(v[k]))&&v.pass<=100&&v.accepted<=v.submitted;
 }
-function create(dir,request=readWeb,now=Date.now){
+function create(dir,request=readWeb,now=Date.now,runs){
  const file=path.join(dir,'personal.json');
  let data=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{sources:{},records:{},rev:0};
  let running=false,lastStart=-Infinity,error='';
@@ -127,6 +127,7 @@ function create(dir,request=readWeb,now=Date.now){
   return inFlight;
  }
  async function collect(){
+  const finish=runs?.start('gigs');
   lastStart=now();running=true;error='';
   try{
    const sources={};
@@ -147,7 +148,14 @@ function create(dir,request=readWeb,now=Date.now){
    }));
    save({...data,sources,checked:stamp(now())});
   }catch{error='个人任务保存失败，请检查数据目录'}
-  finally{running=false}
+  finally{
+   running=false;
+   if(finish){
+    const g=view(),bad=g.sources.filter(x=>x.failed);
+    finish(error||g.rows.filter(x=>x.change&&!x.stale&&!x.expired).length+' 条变化',error||bad.length===g.sources.length?'error':bad.length?'partial':'done',
+     bad.map(x=>x.name+' · '+x.note).join('，'));
+   }
+  }
  }
  function record(v){
   if(!v||v.rev!==data.rev)return '记录已更新，请刷新';
@@ -164,8 +172,8 @@ function create(dir,request=readWeb,now=Date.now){
  }
  function tick(){
   const at=stamp(now()),due=at.slice(0,10)+' 09:00';
-  if(!data.checked||(at>=due&&data.checked<due))void refresh();
+  if(!runs?.paused('gigs')&&(!data.checked||(at>=due&&data.checked<due)))void refresh();
  }
- return {view,refresh,tick,record};
+ return {view,refresh,tick,record,ready:()=>!running&&now()-lastStart>=60000};
 }
 module.exports={create,feeds,parse};

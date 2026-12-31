@@ -29,7 +29,7 @@ function create(root,options={}){
  const dir=path.join(root,'music'),file=path.join(dir,'catalog.json');
  fs.mkdirSync(path.join(dir,'inbox'),{recursive:true});
  let db=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{rev:0,tracks:[],market:{},enabled:true,planned:''};
- const exportsDesk=media.create(dir);
+ const exportsDesk=media.create(dir),runs=options.runs;
  let producing=false,busy=false,error='',refreshing=false,incoming=[];
  const commit=next=>{next.rev=db.rev+1;save(file,json(next));db=next};
  const get=(d,id)=>{const t=d.tracks.find(x=>x.id===id);check(t,'找不到作品');return t};
@@ -238,6 +238,7 @@ function create(root,options={}){
   if(!t)return;
   const current=()=>db.tracks.find(x=>x.id===t.id&&x.sample?.job===t.sample.job&&!x.archived&&!x.approval&&!x.external);
   rendering=true;
+  const finish=runs?.start('sample');
   try{
    let sample;
    try{
@@ -249,10 +250,27 @@ function create(root,options={}){
    }catch(e){sample={state:'failed',message:e.code?'制作失败，请检查本地依赖和磁盘空间':e.message}}
    if(!current())return;
    const next=structuredClone(db);
-   get(next,t.id).sample=sample;commit(next);
-  }finally{rendering=false}
+   get(next,t.id).sample={...sample,at:stamp()};commit(next);
+   finish?.(t.title,sample.state==='ready'?'done':'error',sample.message);
+  }finally{
+   if(runs?.active.has('sample'))finish?.('词稿已变更或样歌未保存','error');
+   rendering=false;
+  }
  }
- async function tick(force=false){
+ function makeDraft(){
+  const day=date();
+  if(!db.enabled||db.planned===day||db.tracks.some(t=>t.daily?.day===day))return;
+  const finish=runs?.start('lyrics');
+  try{
+   const d=structuredClone(db);
+   const draft=plan({...d,market:chartData.current(d.market)},day);
+   const t=add(d,draft);d.planned=day;
+   if(d.autoPreview??options.autoPreview??true)t.sample={state:'queued',job:randomUUID()};
+   commit(d);finish?.(t.title);
+  }catch(e){finish?.('建稿失败','error',e.code?'检查音乐目录':e.message);throw e}
+  try{exchange()}catch{error='收件或队列写入失败，将自动重试'}
+ }
+ async function tick(force=false,chartsOnly=false){
   if(busy)return;busy=true;
   try{
    error='';
@@ -261,19 +279,20 @@ function create(root,options={}){
    try{
     const due=morning&&(!db.market.day||db.market.day<date()||db.market.attempt?.slice(-5)<'09:00');
     const retry=chartData.pending(db.market,options.env);
-    if(force||due||morning&&retry.length){
+    if(force||!runs?.paused('charts')&&(due||morning&&retry.length)){
+     const finish=runs?.start('charts');
+     try{
      refreshing=true;const result=await market(db.market,options.request,options.env,force||due?undefined:retry);
      commit({...db,market:result});
+     if(finish){
+      const sources=chartData.summary(result).charts.filter(c=>!c.blocked);
+      const bad=sources.filter(c=>c.failed);
+      finish((sources.length-bad.length)+' / '+sources.length+' 个榜单',bad.length===sources.length?'error':bad.length?'partial':'done',bad.map(c=>c.name+' · '+c.reason).join('，'));
+     }
+     }catch(e){finish?.('榜单更新失败','error');throw e}
     }
    }catch{error='榜单更新失败，继续自主选题'}finally{refreshing=false}
-   const day=date();
-   if(db.enabled&&db.planned!==day&&stamp().slice(-5)>='09:00'&&!db.tracks.some(t=>t.daily?.day===day)){
-    const d=structuredClone(db);
-    const draft=plan({...d,market:chartData.current(d.market)},day);
-    const t=add(d,draft);d.planned=day;
-    if(d.autoPreview??options.autoPreview??true)t.sample={state:'queued',job:randomUUID()};
-    commit(d);exchange();
-   }
+   if(!chartsOnly&&stamp().slice(-5)>='09:00')makeDraft();
   }catch(e){error=e.message.startsWith('当前素材')?e.message:'后台处理失败，请检查音乐目录';console.error('Music:',e.message)}
   finally{busy=false;refreshing=false}
   void renderNext().catch(()=>{error='保存试听信息失败，将自动重试'});
@@ -429,6 +448,29 @@ function create(root,options={}){
    return send(200,view());
   }catch(e){return send(400,{error:e.code?'文件读写失败':e.message})}
  }
- return {handle,tick,renderNext,apply,view,exchange,receive,business:()=>({rev:db.rev,tracks:db.tracks,orders:db.orders})};
+ function operation(key,action){
+  if(action!=='run'){
+   apply({type:key==='lyrics'?'schedule':'autoPreview',enabled:action==='resume',rev:db.rev});
+   return;
+  }
+  if(key==='charts'){
+   if(busy)throw Error('音乐任务正在执行');
+   return tick(true,true);
+  }
+  if(key==='lyrics')makeDraft();
+  else{
+   const t=db.tracks.find(t=>t.daily?.day===date());
+   if(!t||rendering||producing)throw Error('暂无可制作的今日词稿或正在制作');
+   apply({type:'sample',id:t.id,rev:db.rev});
+  }
+  return renderNext();
+ }
+ function summary(){
+  const market=chartData.summary(db.market);
+  const retry=market.charts.filter(c=>c.failed&&db.market[c.key]?.attempt)
+   .map(c=>stamp(Date.parse(db.market[c.key].attempt.replace(' ','T')+':00+08:00')+3600000)).sort()[0];
+  return {enabled:db.enabled,autoPreview:db.autoPreview??options.autoPreview??true,planned:db.planned,tracks:db.tracks,market,retry,error,refreshing,exports:new Set(exportsDesk.list().map(r=>r.key))};
+ }
+ return {handle,tick,renderNext,apply,view,summary,operation,exchange,receive,business:()=>({rev:db.rev,tracks:db.tracks,orders:db.orders})};
 }
 module.exports={create};

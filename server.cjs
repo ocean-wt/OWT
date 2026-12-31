@@ -21,7 +21,9 @@ if(!fs.existsSync(marketDir)){
   if(fs.existsSync(from))fs.cpSync(from,path.join(marketDir,name),{recursive:true});
  }
 }
-const intel=require('./intelligence.cjs').create(marketDir,state,undefined,()=>workView().decisions.queue[0]);
+const {create:createRuns,jobs}=require('./runs.cjs');
+const runs=createRuns(dir);
+const intel=require('./intelligence.cjs').create(marketDir,state,undefined,()=>workView().decisions.queue[0],runs);
 const workspace=require('./work.cjs').create(dir,id=>intel.view().bids.find(x=>x.id===id));
 const decisions=require('./decisions.cjs');
 const pages={'/':'index.html','/style.css':'style.css','/app.js':'app.js','/records.js':'records.js','/intel.js':'intel.js','/intel.css':'intel.css'};
@@ -35,7 +37,9 @@ pages['/factories.css']='factories.css';
 pages['/studio.js']='studio.js';
 pages['/shell.css']='shell.css';
 pages['/shell.js']='shell.js';
-const music=require('./music.cjs').create(dir);
+const music=require('./music.cjs').create(dir,{runs});
+pages['/runs.js']='runs.js';
+pages['/runs.css']='runs.css';
 pages['/music.css']='music.css';
 pages['/music-study.js']='music-study.js';
 pages['/music.js']='music.js';
@@ -107,9 +111,45 @@ async function reviewNext(){
   });
  }catch(e){console.error('OWT review:',e.message)}
 }
-function operate(){
- try{workspace.automate(intel.view(),state());operations.exportResults(dir,workspace.read());operationError=''}
+let operatedAt='';
+function operate(manual=false){
+ if(!manual&&runs.paused('work'))return;
+ const lastError=operationError;
+ let added=false;
+ try{
+  const before=workspace.read().factories.length;
+  workspace.automate(intel.view(),state());
+  const db=workspace.read();
+  added=db.factories.length>before;
+  operations.exportResults(dir,db);operationError='';
+ }
  catch(e){operationError='自动处理未完成，稍后重试';console.error('OWT:',e.message)}
+ const at=require('./sources.cjs').stamp();
+ if(added||manual||lastError!==operationError||operatedAt.slice(0,10)!==at.slice(0,10)){
+  runs.start('work')(operationError||(added?'已整理新机会':'无新增机会'),operationError?'error':'done');
+ }
+ operatedAt=at;
+}
+function dashboard(){
+ return runs.view(music.summary(),intel.view(),{at:operatedAt,error:operationError,factories:workspace.read().factories},state());
+}
+function runAction(key,action){
+ if(!Object.hasOwn(jobs,key)||!['pause','resume','run'].includes(action))throw Error('操作无效');
+ const task=dashboard().tasks.find(t=>t.key===key);
+ if(task.status==='running')throw Error('正在运行，请稍后操作');
+ const isMusic=['lyrics','sample'].includes(key);
+ if(action!=='run'){
+  if(isMusic)music.operation(key,action);
+  else runs.pause(key,action==='pause');
+  return;
+ }
+ if(task.disabled||task.blocked)throw Error(task.blocked||'请先恢复任务');
+ if(isMusic||key==='charts')return music.operation(key,action);
+ if(key==='work')return operate(true);
+ if(key==='brief')return intel.saveBrief();
+ const target=key==='market'?intel:intel.gigs;
+ if(!target.ready())throw Error('请在上次采集开始一分钟后重试');
+ return target.refresh();
 }
 http.createServer(async(req,res)=>{
  const send=(code,data)=>{res.writeHead(code,{'Content-Type':'application/json;charset=utf-8'});res.end(JSON.stringify(data))};
@@ -118,6 +158,22 @@ http.createServer(async(req,res)=>{
  if(!hosts.has(host)||req.headers.origin&&req.headers.origin!=='http://'+host)return send(403,{});
  try{
  if(req.url==='/healthz'&&req.method==='GET')return send(200,{ok:true});
+ if(req.url==='/api/runs'&&req.method==='GET')return send(200,dashboard());
+ if(req.method==='GET'&&req.url.startsWith('/api/runs/history')){
+  const key=new URL(req.url,'http://localhost').searchParams.get('key');
+  if(key&&!Object.hasOwn(jobs,key))return send(400,{error:'任务不存在'});
+  return send(200,runs.history(key));
+ }
+ if(req.url==='/api/runs'&&req.method==='POST'){
+  if(req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json')return send(403,{});
+  let text='';req.setEncoding('utf8');for await(const chunk of req){text+=chunk;if(text.length>512)return send(413,{})}
+  try{
+   const {key,action}=JSON.parse(text);
+   const pending=runAction(key,action);
+   if(pending)pending.catch(e=>console.error('运行失败',key,e.message));
+   return send(200,dashboard());
+  }catch(e){return send(400,{error:e.code?'操作失败，请检查数据卷':e.message})}
+ }
  if(req.url.startsWith('/api/music'))return await music.handle(req,res,send);
  if(req.url==='/api/suggest'&&req.method==='POST'&&req.headers.origin==='http://'+host&&req.headers['content-type']==='application/json')return await suggest(req,send);
  if(req.url==='/api/channels'&&req.method==='GET')return send(200,channels.list());

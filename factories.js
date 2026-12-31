@@ -51,12 +51,23 @@ function factoryRender(){
  $('mode').innerHTML=btn('page9',svg('book',16)+'每日简报','plain');
  if(!workData){if(!workLoading)void workLoad();$('main').innerHTML=`<p>${h(workError||'正在读取…')}</p>`;return}
  if(!$('composer')){
-  const orbit=`<svg class="orbit" viewBox="0 0 100 84" fill="none" aria-hidden="true">${Array.from({length:15},(_,i)=>`<ellipse cx="50" cy="42" rx="41" ry="${13+i*.55}" transform="rotate(${i*6-63} 50 42)" stroke="currentColor" stroke-width="1.25"/>`).join('')}<path fill="currentColor" d="M82 4q1 10 11 11-10 1-11 11-1-10-11-11 10-1 11-11"/></svg>`;
-  $('main').innerHTML=`<section class="launch">${orbit}<h1>今日工作台</h1>
+  $('main').innerHTML=`<section class="runHeading"><div><h1>今日工作台</h1><span id="runDate"></span></div>
+   <button class="primary" id="openGoal" aria-expanded="false" aria-controls="goalBox">${svg('plus',17)}新增目标</button></section>
+   <div id="goalBox" hidden>
    <form id="composer"><textarea id="request" rows="2" maxlength="6000" aria-label="经营目标" placeholder="补充一个经营目标或需求…"></textarea>
-   <div class="composeBar"><button id="submitRequest" title="提交需求（Enter）" aria-label="提交需求">${svg('arrow',22)}</button></div></form></section>
-   <div id="deskAlert"></div><div id="decisionDesk"></div><section class="feed"><div id="deskTabs" role="group" aria-label="工作进展"></div><div id="deskBody"></div></section>`;
+   <div class="composeBar"><button id="submitRequest" title="提交需求（Enter）" aria-label="提交需求">${svg('arrow',22)}</button></div></form></div>
+   <div id="deskAlert"></div><div id="runNotice" role="status" aria-atomic="true"></div>
+   <div id="runMetrics"></div><div class="runGrid"><section class="runBoard" aria-label="自动化运行中心"><div id="runBoard"></div></section>
+    <div class="runSide"><div id="runAlbum"></div><div id="runInbox"></div><div id="decisionDesk"></div></div></div>
+   <section class="feed"><div id="deskTabs" role="group" aria-label="工作进展"></div><div id="deskBody"></div></section>`;
   const input=$('request');input.value=requestText;
+  $('openGoal').onclick=()=>{
+   const box=$('goalBox');box.hidden=!box.hidden;
+   $('openGoal').setAttribute('aria-expanded',String(!box.hidden));
+   if(!box.hidden)input.focus();
+  };
+  if(requestText)$('openGoal').click();
+  runDesk.open();
   input.oninput=()=>{requestText=input.value;$('submitRequest').disabled=!requestText.trim();input.style.height='auto';input.style.height=input.scrollHeight+'px'};
   input.oninput();
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$('composer').requestSubmit()}};
@@ -64,7 +75,7 @@ function factoryRender(){
    e.preventDefault();if(!requestText.trim()||workSaving)return;
    const detail=requestText;const submit=$('submitRequest');submit.disabled=true;
    if(await workSave('goal',{detail})){
-    if(requestText===detail){requestText='';input.value=''}
+    if(requestText===detail){requestText='';input.value='';if($('goalBox')&&!$('goalBox').hidden)$('openGoal').click()}
     focusId='';deskTab='pending';if(page===12)renderDesk();
    }
    if(input.isConnected)input.oninput();
